@@ -175,7 +175,8 @@ function read(check) {
     // Each stretch of a range in SciPy's own words, where the page has them.
     const given = shows.holds_said?.[name], said = !options && Array.isArray(given) && given.length === holds.length ? given : null;
     // A bar of the code names at most two of the needs its worst breaks, beside how many it breaks.
-    const cell = (row, i, meets) => ({at: at(row[0]), best: row[1], worst: row[2], worstBroken: code ? row[3] || [] : [],
+    // A result beside the limit that six digits would carry across it comes as text, with the digits that keep it on its side.
+    const cell = (row, i, meets) => ({at: at(row[0]), best: number(row[1]), worst: number(row[2]), worstBroken: code ? row[3] || [] : [],
                                       brokenCount: code ? row[4] ?? (row[3] || []).length : 0, meets: !!meets?.[i]});
     const bars = reach.map((row, i) => cell(row, i, shows.meets?.[name]));
     const low = options ? 0 : number((decide || known).low), high = options ? options.length - 1 : number((decide || known).high);
@@ -190,7 +191,9 @@ function read(check) {
   if (!rows.length) return null;
   const values = rows.flatMap(row => row.bars.flatMap(bar => [bar.best, bar.worst])).filter(finite);
   // Each choice by name, in the plan's own order: a desk that stores the check may have sorted the keys of decide.
-  const order = (shows.order || Object.keys(shows.decide || {})).filter(name => shows.decide && name in shows.decide), plan = shows.plan || {};
+  // The plan's results as numbers: one that six digits would carry across the limit comes as text.
+  const plan = shows.plan ? {...shows.plan, value: number(shows.plan.value), mine: number(shows.plan.mine)} : {};
+  const order = (shows.order || Object.keys(shows.decide || {})).filter(name => shows.decide && name in shows.decide);
   // Each plan with the digits its words take: as many as it needs to give what is said of it.
   const digits = plan.digits || {}, extra = key => key in digits ? digits[key] : 0;
   const chosen = (row, key) => row.options ? row[key] : number(row[key]);
@@ -205,7 +208,7 @@ function read(check) {
   // Only trying every plan, or milp's proof, makes a plan the best: one a search found is said to be found. Where it breaks
   // a need, no plan keeps every need, and it is the closest, as the words call it.
   const best = (code && (plan.broken || []).length ? "closest plan" : "best plan") + (code && !["every", "proved"].includes(plan.how) ? " found" : "");
-  return {shows, rows, op, limit, code, best, result: shows.result, needs: (shows.needs || []).map(need => need.text), rough: new Set(shows.rough || []),
+  return {shows: shows.plan ? {...shows, plan} : shows, rows, op, limit, code, best, result: shows.result, needs: (shows.needs || []).map(need => need.text), rough: new Set(shows.rough || []),
           bad: op === "<" || op === "<=" ? 1 : -1, span: values.length ? Math.max(...values) - Math.min(...values) : 0, anyway};
 }
 
@@ -496,15 +499,22 @@ export function show(place, check, context = {}) {
   // in it, so that a pull both forms answer is read out once, by the reading's.
   // A press on the copy's glyph counts as working in it too, until the focus leaves the glyph or the page pulls a thread.
   reading.setAttribute("aria-live", context?.copy ? "off" : "polite");
+  // The page's voice keeps the reading's words to the claim's item, and a copy's to the copy and the sentence it is drawn
+  // after, which holds its glyph: a claim the page puts back for another claim's pull says nothing, and a drag is read out
+  // once, when it ends. Without it, the form keeps its own live region as below.
+  const voiced = typeof context?.voice === "function", siblings = [...(place.parentNode?.children ?? [])];
+  const sentence = siblings[siblings.indexOf(place) - 1] ?? null;
+  const say = voiced ? context.voice(reading, () => context.copy ? [place, sentence] : place.closest?.("li") ?? place)
+    : text => { reading.textContent = text; };
   const quiet = event => {
     if (!place.contains(event?.relatedTarget ?? null)) reading.setAttribute("aria-live", "off");
   };
   function asked(glyph) {
-    if (!context?.copy || !glyph) return;
+    if (voiced || !context?.copy || !glyph) return;
     reading.setAttribute("aria-live", "polite");
     glyph.addEventListener("focusout", quiet, {once: true});
   }
-  if (context?.copy) {
+  if (context?.copy && !voiced) {
     place.addEventListener("focusin", () => reading.setAttribute("aria-live", "polite"));
     place.addEventListener("focusout", quiet);
   }
@@ -856,7 +866,7 @@ export function show(place, check, context = {}) {
       line.setAttribute("visibility", "visible");
     }
     state.svg?.querySelectorAll(".bar").forEach(group => group.classList.toggle("at", Number(group.dataset.i) === i));
-    if (!quiet || !reading.textContent) reading.textContent = (state.pulled || "") + barWords(form, r, i);
+    if (!quiet || !reading.textContent) say((state.pulled || "") + barWords(form, r, i));
   }
 
   function dim(on) {
@@ -934,8 +944,8 @@ export function show(place, check, context = {}) {
     walk(Math.max(0, from), Math.max(0, to), () => {
       const bar = r.bars[Math.max(0, to)];
       const start = r.decision ? "what you would do anyway" : r.choice ? "what you lean to" : "the best guess";
-      reading.textContent = (bar.meets ? (from === to ? "" : `The nearest setting to ${start} where even the worst found is ${claimWords(form)}. `)
-        : `${nowhere(form)}. `) + barWords(form, r, Math.max(0, to));
+      say((bar.meets ? (from === to ? "" : `The nearest setting to ${start} where even the worst found is ${claimWords(form)}. `)
+        : `${nowhere(form)}. `) + barWords(form, r, Math.max(0, to)));
     });
   }
 
@@ -952,7 +962,7 @@ export function show(place, check, context = {}) {
 
   function pull(world) {
     stop();
-    if (context?.copy && !place.contains(document.activeElement)) reading.setAttribute("aria-live", "off");
+    if (context?.copy && !voiced && !place.contains(document.activeElement)) reading.setAttribute("aria-live", "off");
     const pulls = moved(world);
     state.world = pulls.length ? world : null;
     if (!world || !pulls.length) {
@@ -968,7 +978,7 @@ export function show(place, check, context = {}) {
       state.pulled = null;
       state.cursor = null;
       dim(true);
-      reading.textContent = text;
+      say(text);
     };
     if (pulls.length > 1) return nothing(`SciPy held one quantity at a time, so it has nothing for a world where ${pulls.map(([n]) => label(n)).join(" and ")} all moved.`);
     const [name, value] = pulls[0];
@@ -1002,10 +1012,10 @@ export function show(place, check, context = {}) {
     const from = state.cursor ?? Math.max(0, target(r).from);
     state.pulled = null;
     walk(from, to, () => {
-      if (exact) { reading.textContent = barWords(form, r, to); return; }
+      if (exact) { say(barWords(form, r, to)); return; }
       const [a, b] = rest(value);
       const side = (bar, at) => `${at}, worst found ${beside(form, bar.worst)}: ${shortVerdict(form, bar)}`;
-      reading.textContent = `${lead} The bars either side: ${side(a, sides[0])}; ${side(b, sides[1])}.`;
+      say(`${lead} The bars either side: ${side(a, sides[0])}; ${side(b, sides[1])}.`);
     });
   }
 

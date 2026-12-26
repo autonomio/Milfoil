@@ -3,6 +3,7 @@ the rest for the best and the worst result, and finds from where even the worst 
 says what the person can change, what binds them and what they want, and SciPy searches for the best plan."""
 
 import ast
+from decimal import Decimal
 from importlib import import_module
 import json
 import math
@@ -631,16 +632,30 @@ def _text(value):
 
 def _sided(m, value):
     """A result as the page's six digits will hold it, on the side of the limit it is on. Where the nearest six digits
-    would carry it across the limit, or onto it from the other side, it goes one step of the sixth digit further out, so
-    that the page never puts a result on the wrong side of the claim."""
+    would carry it across the limit, or onto it from the other side, it comes as text with as many digits as it takes to
+    land on its own side, up to the 12 _digits keeps: 7.7777704 beside "at most 7.77777" stays 7.7777704, never 7.77777,
+    which keeps the claim, nor a made-up 7.77778. So the page never puts a result on the wrong side of the claim."""
     if not isinstance(value, float) or not math.isfinite(value) or value == 0:
         return value
-    six = tidy(float(f"{value:.12g}") + 0.0)
-    if bool(m.holds(six)) == bool(m.holds(value)):
+    if bool(m.holds(tidy(float(f"{value:.12g}") + 0.0))) == bool(m.holds(value)):
         return value
-    step = 10.0 ** (math.floor(math.log10(abs(six or value))) - 5)
-    out = tidy(six + step if value > m.limit else six - step) + 0.0
-    return out if bool(m.holds(out)) == bool(m.holds(value)) else value
+    for digits in range(7, 13):
+        if bool(m.holds(shown := float(f"{value:.{digits}g}") + 0.0)) == bool(m.holds(value)):
+            return _short(shown)
+    return _short(float(_text(value)))
+
+
+def _short(value):
+    """A number as the shortest text that reads back as it: a whole one below 1e16 without its point, and a power of ten
+    without the zeros before its digits, as -1.23456789012e-5. From 1e-9 to below 1e100 it is no longer than the 19
+    characters, with its quotes, that a number the page's six digits write takes at the most."""
+    if value == int(value) and abs(value) < 1e16:
+        return str(int(value))
+    sign, digits, power = Decimal(repr(value)).normalize().as_tuple()
+    digits = "".join(map(str, digits))
+    spelled = f"{'-' if sign else ''}{digits[0]}{'.' + digits[1:] if len(digits) > 1 else ''}e{power + len(digits) - 1}"
+    mantissa, _, given = repr(value).partition("e")
+    return min(f"{mantissa}e{int(given)}" if given else mantissa, spelled, key=len)
 
 
 def _cut(low, high):
@@ -749,7 +764,8 @@ def scipy(_, model):
         worst=extremes["worst"], best=extremes["best"], token=token, order=_order(m, holds), rough=rough))
     limits = ["The worst is the worst a search found. It cannot prove that nothing worse lies inside the ranges.",
               "Every value inside a range can happen together with every other, and nothing outside a range was searched."]
-    return status, says, limits, _digits(extremes) | dict(shows=shows)
+    # Beside the status, the worst and the best found are on the side of the limit they are on, as the page's are.
+    return status, says, limits, _digits({key: dict(row, value=_sided(m, row["value"])) for key, row in extremes.items()}) | dict(shows=shows)
 
 
 # Code beside the model: what the person can really change, what binds them and what they want.
@@ -1451,7 +1467,7 @@ def _shows(m, job, got, value, mine):
         holds={name: pairs for name, pairs in got["holds"].items() if name not in numeric},
         holds_at={name: [[_text(end) for end in pair] for pair in pairs] for name, pairs in got["holds"].items() if name in numeric},
         needs=[dict(text=text) for text in job["needs"]],
-        worst=got["worst"], best=got["best"], meets=got["meets_rows"], token=got.get("token", m.reading(value) if value is not None else None),
+        worst=got["worst"], best=got["best"], meets=got["meets_rows"], token=got["token"] if "token" in got else m.reading(value) if value is not None else None,
         order=[*order, *(name for name in job["unknown"] if name in got["reach"])], rough=got["rough"])
 
 
@@ -1465,6 +1481,13 @@ def _bound(m, job):
     # takes. A setting stays inside its range, and below 1e9 no tidied number takes more than 13, as -1.23457e-100 does;
     # below 1e10 one can take 14, as -9999995000 is written -10000000000.0. The needs named last have the longest numbers.
     number, needs = -1234570000000000.0, list(range(len(job["needs"])))
+    # A result that six digits would carry across the limit lies within six digits of it, so it comes as text the size of
+    # the limit: with 12 digits it is no longer than such a number unless the limit is from 1e100 or below 1e-9.
+    sided = number
+    if m.limit:
+        near = [abs(m.limit) * (1 - 1e-5), abs(m.limit) * (1 + 1e-5)]
+        sided = max([number, *(_short(-float(f"1.23456789012e{power}")) for power in range(*(math.floor(math.log10(end)) + k for end, k in zip(near, (0, 1)))))],
+                    key=lambda value: len(json.dumps(value)))
     shown = [*job["decide"], *sorted(job["unknown"], key=lambda name: (-len(json.dumps(name)), name))[:SHOWN]]
 
     def longest(name):
@@ -1495,7 +1518,7 @@ def _bound(m, job):
         return max((_setting_said(job, name, value, None) for value in values), key=lambda text: len(json.dumps(text)))
 
     def cells(names):
-        return {name: [[longest(name), number, number, needs[-LISTED:], len(needs)]] * bars(name) for name in names}
+        return {name: [[longest(name), sided, sided, needs[-LISTED:], len(needs)]] * bars(name) for name in names}
 
     unknown = [name for name in shown if name not in job["decide"]]
     ends = [number, needs, {name: longest(name) for name in job["unknown"]}]
@@ -1508,7 +1531,7 @@ def _bound(m, job):
                for name, row in ((name, job["decide"].get(name, {})) for name in shown)},
         worst=dict(plan=ends, anyway=ends), best=dict(plan=ends, anyway=ends), token="-1.23456789012e-100" + m.suffix)
     job = dict(job, anyway={name: longest(name) for name in job["decide"]})
-    return len(json.dumps(_tidied(_digits(_shows(m, job, got, number, number))))), got
+    return len(json.dumps(_tidied(_digits(_shows(m, job, got, sided, sided))))), got
 
 
 def _read(model, m, job, got):
@@ -1620,8 +1643,8 @@ def _read(model, m, job, got):
             says.append(f"For what you would do anyway, the formula alone gives {alone}, and the code's typical result, {typical}, lies inside it.")
     shows = _digits(_shows(m, job, got, value, mine))
     leans = dict(expected={name: guess for name, (_, _, guess) in job["unknown"].items()}, worst=got["worst"]["plan"][2])
-    details = dict(best=dict(zip(order, best)), anyway=dict(zip(order, anyway)), value=value, mine=mine, leans=leans,
-                   worst=got["worst"]["anyway"][0], shows=shows) | ({"compared": compared} if compared else {})
+    details = dict(best=dict(zip(order, best)), anyway=dict(zip(order, anyway)), value=_sided(m, value), mine=_sided(m, mine), leans=leans,
+                   worst=_sided(m, got["worst"]["anyway"][0]), shows=shows) | ({"compared": compared} if compared else {})
     return status, " ".join(says), details, None, False
 
 

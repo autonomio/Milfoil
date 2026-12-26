@@ -71,7 +71,7 @@ The log records selections and their origin, request and receipt identifiers, ex
 
 Use **Execution record and receipt IDs** or `milfoil verify study.milfoil --evidence` to reconstruct the record from a saved inquiry. This includes the conditions, basis, limitations, analysis results and any reason for skipping a run. A sampled sweep can miss failures. Compression can cover all settings while evaluating fewer distinct inputs. Rounding warnings preserve strict numerical membership. Explicit cutoff scans keep up to 64 distinct boundary examples per case and display.
 
-Add `--replay` to run the recorded checks again in a compatible runtime. The field `recorded_replay` refers to the original run. Fresh matches appear in `replay`. Replay covers check receipts only. Agent-reported methods, arithmetic and conclusions require separate review. Undeclared activity cannot be inferred from a matching receipt.
+Add `--replay` to run the recorded checks again in a compatible runtime. The field `recorded_replay` refers to the original run. Fresh matches appear in `replay`. Each row says whether the receipt `matched` byte for byte, whether it was `reproduced` and why, in `reason`. A receipt names the engine that ran it, so one made by another Milfoil cannot match byte for byte. When this engine comes to the same plan and every same result, the row is reproduced with `outcome` `older_engine` and says which Milfoil made it. `older_engine_changed` names the results that differ. `details_changed` means every solver reached its recorded verdict but wrote about it differently, on a receipt that does not name its engine. `mismatch` means the same engine gave another answer. `unavailable` means the calculation could not run here. Replay covers check receipts only. Agent-reported methods, arithmetic and conclusions require separate review. Undeclared activity cannot be inferred from a matching receipt.
 
 ## Share a thread
 
@@ -118,7 +118,7 @@ Use `milfoil workbench --attached` to leave replies to an agent using the API. T
 - **Inquiries** groups forks under their parent. **Thread** shows one branch at a time. Follow **Open fork** at the point of departure to see the first new step. Use **Parent thread** to return.
 - **Recheck calculations** reruns the recorded requests locally. Only use this on files you trust. Exact matches can depend on the original engine, runtime and installed solvers. The saved answers remain readable even when a calculation differs. A new Codex response can vary.
 
-To check a file without opening a workbench, run `milfoil verify study.milfoil`. This checks the file digest, linked turns and calculation receipts. Earlier JSON files lack the outer digest. These checks detect changes and cannot establish authorship or scientific validity. Add `--replay` to compare calculations. Exit codes are 0 for success, 1 for a replay mismatch or unavailable calculation and 2 for invalid input.
+To check a file without opening a workbench, run `milfoil verify study.milfoil`. This checks the file digest, linked turns and calculation receipts. Earlier JSON files lack the outer digest. These checks detect changes and cannot establish authorship or scientific validity. Add `--replay` to compare calculations. Exit codes are 0 for success, 1 for a replay mismatch or unavailable calculation and 2 for invalid input. A receipt made by another Milfoil that comes out the same counts as reproduced.
 
 To open a copy on a separate desk, run `milfoil workbench study.milfoil --port 8767`.
 

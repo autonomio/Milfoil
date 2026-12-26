@@ -288,6 +288,21 @@ class HeldTests(unittest.TestCase):
         self.assertEqual(row["details"]["worst"]["at"]["a"], 0.5)
         self.assertIn("The worst load a search of your ranges found is 101", row["details"]["says"])
 
+    def test_a_result_a_few_millionths_from_the_limit_gets_the_digits_that_keep_it_on_its_side(self):
+        # 7.7777704 breaks "at most 7.77777", and six digits would write it 7.77777, which keeps it; 7.7777696 keeps "under
+        # 7.77777", and six digits would write it 7.77777, which breaks it. Each comes with the digits it takes, as itself.
+        for op, value, status in (("<=", 7.7777704, "counterexample"), ("<", 7.7777696, "supported")):
+            with self.subTest(op=op):
+                model = dict(quantities=dict(a=dict(low=0, high=1, best=0.5)), result="r", formula=f"{value!r} + 0 * a", claim=[op, 7.77777])
+                row = evidence(model)
+                self.assertEqual(row["status"], status)
+                self.assertEqual([row["details"][key]["value"] for key in ("worst", "best")], [repr(value)] * 2)
+                for cells in row["details"]["shows"]["reach"].values():
+                    self.assertEqual({(cell[1], cell[2]) for cell in cells}, {(repr(value), repr(value))})
+                # A result clear of the limit stays a number, tidied as before.
+                far = evidence(dict(model, formula="7.5 + 0 * a"))["details"]
+                self.assertEqual((far["worst"]["value"], far["shows"]["reach"]["a"][0][2]), (7.5, 7.5))
+
     def test_a_choice_that_holds_beside_a_claim_that_fails_says_where_it_fails(self):
         # By hand: the worst year is a return of -0.05, worst for the whole fund, 10,000 EUR: 9,500 EUR.
         says = evidence(FUND)["details"]["says"]
@@ -1127,6 +1142,22 @@ class CodePlanTests(unittest.TestCase):
                 shows = evidence(model, scipy=spec)["details"]["shows"]
                 bound, _ = code_path._bound(Model(model).decided(), fuller_model._job("scipy", spec, Model(model).decided()))
                 self.assertLessEqual(len(json.dumps(shows)), bound)
+
+    def test_the_page_bound_holds_results_that_come_as_text_beside_a_tiny_limit(self):
+        # 1.2345674e-50 keeps "at most 1.234568e-50", and six digits would write it 1.23457e-50, which breaks it: each result
+        # comes as text with seven digits, longer than any six-digit number below 1e-9, and the bound counts it so.
+        from formalgen.solvers import scipy as code_path
+        model = dict(quantities=dict(u=dict(low=0, high=1)), result="r", formula="0 * u + 1.2345674e-50", claim=["<=", 1.234568e-50])
+        spec = dict(code="def plan(x):\n    return 0 * x + 0 * u + 1.2345674e-50\nr = plan(x=0)", decide=dict(x=dict(low=0, high=1)))
+        shows = evidence(model, scipy=spec)["details"]["shows"]
+        self.assertEqual({cell[2] for cells in shows["reach"].values() for cell in cells}, {"1.234567e-50"})
+        self.assertEqual(shows["plan"]["value"], "1.234567e-50")
+        decided = Model(model).decided()
+        bound, _ = code_path._bound(decided, fuller_model._job("scipy", spec, decided))
+        self.assertLessEqual(len(json.dumps(shows)), bound)
+        # Beside a limit of an ordinary size, text is never longer than a six-digit number, so the bound is smaller.
+        ordinary = Model(dict(model, claim=["<=", 2.5])).decided()
+        self.assertLess(code_path._bound(ordinary, fuller_model._job("scipy", spec, ordinary))[0], bound)
 
     def test_the_page_bound_counts_a_setting_by_its_range(self):
         # A setting stays inside its range, so one below 1e9 counts at 13 characters and a result, which may be anything, at

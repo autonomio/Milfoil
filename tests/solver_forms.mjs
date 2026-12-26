@@ -271,6 +271,8 @@ Date.now = realNow;
   const told = () => JSON.stringify(heard.splice(0));
   fire("focusin", knob);
   expect(working(item) && !working(other), "the focus in an item is not where the reader works");
+  // A scope may be a list, as a copy and the sentence before it: the reader works there when in any of them.
+  expect(working([other, item]) && !working([other, copy]) && !working([]), "a list of elements is not where the reader works when in one of them");
   say("One");
   expect(told() === '[["item","One"]]' && region.getAttribute("aria-live") === "polite", "words where the reader works were not read out");
   say("One");

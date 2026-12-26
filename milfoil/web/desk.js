@@ -418,9 +418,14 @@ async function checkFile(file, action) {
       result.legacy?"Earlier JSON":"Milfoil "+result.milfoil_version].join(" · ");
     status.textContent=result.legacy?"Turn history checked. This file has no whole-file checksum.":"File integrity verified.";
     if (result.replay) {
-      const failed=result.replay.filter(item=>!item.matched);
-      add(status,"p","",(result.replay.length-failed.length)+" of "+plural(result.replay.length,"calculation")+" matched.");
-      for (const item of failed) add(status,"p","", "Turn "+item.turn+" · Check "+item.check+" · "+item.reason);
+      const matched=result.replay.filter(item=>item.matched).length;
+      // A receipt made by another Milfoil cannot match byte for byte. Say so once per reason, not as a failure.
+      const older={};
+      for (const item of result.replay) if (!item.matched && item.reproduced) (older[item.reason]??=[]).push(item);
+      add(status,"p","",matched+" of "+plural(result.replay.length,"calculation")+" matched.");
+      for (const [reason,items] of Object.entries(older)) add(status,"p","",plural(items.length,"calculation")+" · "+reason);
+      for (const item of result.replay.filter(item=>!item.reproduced))
+        add(status,"p","", "Turn "+item.turn+" · Check "+item.check+" · "+item.reason);
     }
     replay.hidden=!result.checks;
     open.hidden=$("file-note").hidden=false;

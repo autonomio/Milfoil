@@ -29,7 +29,7 @@ Every request requires `"version": "milfoil/v1"` and an `operation`. The protoco
 | `equation` | `reference` as `catalog/id`. Optional `dimensions`, `check` object or `example` flag. | Source record, [range checks](equations.md) or an information calculation. Read the record first to determine the accepted inputs. |
 | `phenomenon` | `name` as an ID or number string. Optional `inputs` and boolean `check`. | Model specification, [prediction](phenomena.md), limits, [standing](phenomena.md#what-each-lens-has-passed) and optional reference checks. Without inputs the prediction uses the packaged example. `prediction.give_or_take` holds the [range](phenomena.md#the-range-around-a-forecast) of every output that has one. |
 | `symbolic` | A `subject` and either or both of `iching`, `bazi`. Optional `excerpts` reads installed texts. | [Changes and relationships](symbolic.md), source references and hypotheses to test independently. |
-| `evaluate` | A nonempty `claims` array at the top level, using the [plan format](plans.md). | Profiles by question with each solver's status, limitations and any witness. |
+| `evaluate` | A `claims` array of 1 to 32 claims at the top level, using the [plan format](plans.md). More are refused before anything runs. | Profiles by question with each solver's status, limitations and any witness. |
 | `investigate` | `prior`, `tests`, `cost_unit` and optional `observations` or `policy` from an [investigation](investigation.md). | Ranked tests, expected information, posterior history and any conflict or policy comparison. |
 
 ## Trace calls

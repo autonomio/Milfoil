@@ -31,7 +31,9 @@ Both are optional.
 `context` is `{claim, checks, model}`: the claim it answered, every check on that claim, and the claim's small model as
 the agent wrote it, or `null` for a claim without one. Where the page draws a sentence a second time, as "The full
 record" repeats the reading's, `context.copy` is `true`. Such a copy keeps its live words to itself (`aria-live="off"`)
-unless the reader is working in it, so that a pull both copies answer is read out once.
+unless the reader is working in it, so that a pull both copies answer is read out once. `context.voice(region, scope)`
+does this for a form: its words speak only where the reader works in `scope()`. A copy's scope is the copy and the
+sentence before it, `[root, sentence]`, so that a press on the glyph in the sentence counts as working in the copy.
 
 ## The thread
 
