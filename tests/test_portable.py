@@ -12,11 +12,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from formalgen.milfoil import main
-from milfoil import __version__
+from milfoil import __version__, agent
 from test_inquiry import DISCUSSION, found, without_lenses
 from milfoil.inquiry import Inquiry, Reply
 from milfoil.manifest import canonical, digest
-from milfoil.portable import pack, replay, unpack
+from milfoil.portable import compare_receipt, pack, replay, unpack
 from milfoil.workbench import API, Conflict, experiments, serve
 
 
@@ -83,6 +83,69 @@ class PortableTests(unittest.TestCase):
             run.assert_not_called()
         with patch("milfoil.agent.run", return_value={"ok": False, "message": "Unavailable"}):
             self.assertFalse(replay(thread)[0]["matched"])
+
+    @staticmethod
+    def _engine(change):
+        """An engine that `change` edits, as a newer Milfoil would differ from the one that made a receipt."""
+        real = agent.run
+
+        def newer(request):
+            response = deepcopy(real(request))
+            change(response["result"])
+            return response
+
+        return patch("milfoil.agent.run", side_effect=newer)
+
+    def _replay_under(self, change):
+        with self._engine(change):
+            return replay(self.original)
+
+    def test_a_receipt_from_another_milfoil_with_the_same_results_is_reproduced_not_a_mismatch(self):
+        exact, = replay(self.original)
+        self.assertEqual((exact["matched"], exact["reproduced"], exact["outcome"]), (True, True, "matched"))
+
+        def newer(result):
+            result["plan"]["engine"] |= dict(milfoil="0.1.0.dev9999", code="sha256:other")
+            result["plan"]["engine"]["dependencies"]["newsolver"] = "1.0"
+
+        row, = self._replay_under(newer)
+        self.assertEqual((row["matched"], row["reproduced"], row["outcome"]), (False, True, "older_engine"))
+        self.assertIn(f"made by Milfoil {__version__} and this is Milfoil 0.1.0.dev9999", row["reason"])
+        self.assertIn("this engine also records newsolver", row["reason"])
+        self.assertIn("every result comes out the same", row["reason"])
+        path = self.root / "study.milfoil"
+        path.write_text(canonical(self.file))
+        with self._engine(newer), redirect_stdout(StringIO()):
+            self.assertEqual(main(["verify", str(path), "--replay"]), 0)
+
+    def test_a_receipt_from_another_milfoil_with_other_results_names_what_differs(self):
+        def newer(result):
+            result["plan"]["engine"]["milfoil"] = "0.1.0.dev9999"
+            result["result"]["surfaces"]["baseline"]["count"] += 1
+
+        row, = self._replay_under(newer)
+        self.assertEqual((row["matched"], row["reproduced"], row["outcome"]), (False, False, "older_engine_changed"))
+        self.assertIn("the results differ in surfaces", row["reason"])
+
+    def test_the_same_engine_giving_another_result_is_a_mismatch(self):
+        def drifted(result):
+            result["result"]["surfaces"]["baseline"]["count"] += 1
+
+        row, = self._replay_under(drifted)
+        self.assertEqual((row["matched"], row["reproduced"], row["outcome"]), (False, False, "mismatch"))
+
+    def test_an_evaluation_whose_solver_writes_more_keeps_its_verdict(self):
+        def evidence(status, says):
+            return dict(profiles=dict(mathematical_possibility=[dict(
+                claim=dict(id="answer", question="mathematical_possibility"),
+                evidence=[dict(claim_id="answer", solver="sympy", status=status, details=dict(says=says))])]))
+
+        recorded = dict(ok=True, version="milfoil/v1", result=evidence("counterexample", "Flips at 221 W."))
+        richer = dict(ok=True, version="milfoil/v1", result=evidence("counterexample", "It comes down to 220.725 W."))
+        outcome, reason = compare_receipt(recorded, richer)
+        self.assertEqual(outcome, "details_changed")
+        self.assertIn("reaches the verdict it recorded", reason)
+        self.assertEqual(compare_receipt(recorded, dict(richer, result=evidence("proved", "Holds.")))[0], "mismatch")
 
     def test_journal_survives_import_and_fork_without_rewriting_old_turns(self):
         send(self.desk, "turn", text="What if inflow doubles?")
