@@ -1174,8 +1174,8 @@ def _effect_evidence(job, got):
             status = "inconclusive"
     left = _left_out(job, got)
     says = _effect_says(job, found, margins, tip, bound, few) + (" " + _left_out_says(left) if left else "")
-    if _rule(job):
-        says = f"{_rule_says(job)} {says}"
+    if chosen := _chosen_says(job):
+        says = f"{chosen} {says}"
     details = dict(says=says, question="effect", plain=found["plain"],
                    fair=found["fair"], difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),
                    hold_sets=found.get("hold_sets"), never_hold=found.get("never_hold"), cannot=None if known else found["why"],
@@ -1226,21 +1226,33 @@ def _rule(job):
                 and all(value in (0.0, 1.0) for row in table for value in row))
 
 
-def _rule_says(job):
-    """That the effect follows from the rule, and where every other cause of what it is on is an even split, which
-    chances would give it a size."""
-    ask, say = job["question"], _sayer(job)
+def _evened(job):
+    """The other causes of what an effect is on, where each is stated as an even split: chances chosen to say nothing."""
+    ask = job["question"]
     x, y = ask["of"], ask["on"]
-    says = (f"Every chance of {say(y)} given its causes is 0 or 1: a rule, not a measured chance, so what follows is what "
-            "that rule makes of the other numbers given, not a measured effect.")
     others = sorted(name for name in job["things"] if name not in (x, y) and y in _below(job["arrows"], name))
-    if others and all(name in job["stated"] and all(max(row) - min(row) < 1e-6 for row in job["stated"][name])
-                      for name in others):
-        names = _listed(map(say, others))
-        says += (f" {_cap(names)} {'is an even split' if len(others) == 1 else 'are even splits'}, so the size is chosen too: "
-                 f"give {'it' if len(others) == 1 else 'them'} the chance the question, a source read this turn or what is "
-                 "usual puts on it to size it.")
-    return says
+    even = others and all(name in job["stated"] and all(max(row) - min(row) < 1e-6 for row in job["stated"][name])
+                          for name in others)
+    return others if even else []
+
+
+def _chosen_says(job):
+    """That the effect follows from a rule, or from chances chosen beside even splits, and not from anything measured,
+    with which chances would give it a size. Empty where neither holds."""
+    ask, say = job["question"], _sayer(job)
+    y, others, rule = ask["on"], _evened(job), _rule(job)
+    names, one = _listed(map(say, others)), len(others) == 1
+    split = f"{'is an even split' if one else 'are even splits'}"
+    size = (f"give {'it' if one else 'them'} the chance the question, a source read this turn or what is usual puts on it "
+            "to size it.")
+    if rule:
+        says = (f"Every chance of {say(y)} given its causes is 0 or 1: a rule, not a measured chance, so what follows is what "
+                "that rule makes of the other numbers given, not a measured effect.")
+        return says + (f" {_cap(names)} {split}, so the size is chosen too: {size}" if others else "")
+    if others and job["counts"] is None:
+        return (f"Nothing was counted and {names} {split}, so the size of what follows comes from the chances stated for "
+                f"{say(y)} and from numbers chosen to say nothing, not a measured effect: {size}")
+    return ""
 
 
 def _limits(job, got):

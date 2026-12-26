@@ -825,7 +825,8 @@ it has read a claim you wrote for this question and found a counterexample, coul
 could not run here, or Milfoil itself failed on two different claims it read, you may send pause
 alone, with checks [] and answer null:
 pause={"solver":"ID","tried":"what you sent it, in plain words","why":"why it cannot take this
-question","alternative":"ID"}. Write tried and why as plain sentences of six words or more. A
+question","alternative":"ID"}. Write tried and why as plain sentences of six words or more, why
+as the reason, never a question to the person: the pause asks them. A
 chosen solver this desk cannot run takes no input here: pause it before the last batch, saying so
 in tried. The alternative is one solver from solvers that is not selected and runs here, whose kind
 of answer this question needs. Where every solver this desk runs is chosen, none is left for one it
@@ -2318,6 +2319,9 @@ class Inquiry:
         if not (_sentence(pause.tried) and _sentence(pause.why)):
             raise ValueError(f"Say in tried what you sent {pause.solver} for this question, and in why why it cannot take "
                              "it: each in plain words, a sentence of six words or more.")
+        if re.search(r"\?(\s|$)", pause.why):
+            raise ValueError(f"Write in why the reason {pause.solver} cannot take this question, as a statement, not a "
+                             "question: the pause itself offers the alternative, and the researcher decides.")
         offered, away = _offered(design["solvers"]), not _here(pause.solver)
         if offered and pause.alternative not in offered:
             raise ValueError(f"Offer as alternative one solver that is not selected, whose kind of answer this question "

@@ -583,6 +583,12 @@ class Answers(unittest.TestCase):
         chance = ask(both(0.3, ((1, 0), (1, 0), (1, 0), (0.2, 0.8))))
         self.assertNotIn("measured effect", chance.details["says"])
         self.assertFalse(any("a rule" in note for note in chance.limitations))
+        # Made-up chances that are not 0 or 1, beside a cause at an even split: the size follows from the chances chosen.
+        chosen = ask(both({"low": 0.01, "high": 0.99, "best": 0.5}, ((0.9, 0.1), (0.9, 0.1), (0.9, 0.1), (0.1, 0.9))))
+        says = chosen.details["says"]
+        self.assertTrue(says.startswith("Nothing was counted and C at the start is an even split"), says)
+        self.assertIn("not a measured effect", says)
+        self.assertNotIn("a rule", says)
 
     def test_a_drawing_without_a_path_says_doing_changes_nothing(self):
         binding = simple()

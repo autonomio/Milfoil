@@ -602,7 +602,8 @@ class SolversAlwaysWork(unittest.TestCase):
         for change, says in ((dict(), "Before pausing coolprop"), (dict(solver="z3"), "Pause only a chosen solver"),
                              (dict(alternative="sympy"), "Offer as alternative"),
                              (dict(alternative="clingo"), "Offer as alternative"), (dict(why=" "), "six words or more"),
-                             (dict(tried="."), "six words or more"), (dict(why="It does not fit."), "six words or more")):
+                             (dict(tried="."), "six words or more"), (dict(why="It does not fit."), "six words or more"),
+                             (dict(why="Would you like Z3 to check whether the same results hold?"), "not a question")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, says):
                 send(desk, "respond", reply=pause(**change))
         with self.assertRaisesRegex(ValueError, "Send pause alone"):
