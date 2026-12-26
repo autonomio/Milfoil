@@ -111,7 +111,8 @@ class LibraryTests(unittest.TestCase):
         library.check(answer(f"It vanishes [{read[0]}, {read[1]}], as [Percolation: {read[0][12:]}] says [3] [Fig:2]."), sources)
         for text in (f"[{read[0]}, percolation:99999]", "[Percolation:99999]", "[percolation: 99999]", "[see percolation:99999]",
                      "[voting:12]", "[percolation:99999.]", f"[{read[0]}, 99999]", "[percolation:99998-99999]", f"[{read[0]}–99999]",
-                     f"[{read[0]} and 99999]", f"[{read[0]}; 99999]"):
+                     f"[{read[0]} and 99999]", f"[{read[0]}; 99999]", f"[{read[0]}, {read[1][12:]}, and 99999]", f"[{read[0]} to 99999]",
+                     f"[{read[0]} 99999]"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "was not read"):
                 library.check(answer("It vanishes " + text), sources)
 
@@ -127,6 +128,8 @@ class LibraryTests(unittest.TestCase):
                      "'the threshold never vanishes' [percolation:1]", "”no effect” [percolation:1]", "„no effect“ [percolation:1]",
                      'They found "no effect" in approx. 40 networks [percolation:1].', 'They found "no effect" (Eqs. 3 and 4) [percolation:1].',
                      'They found "no effect" in the work of approx. Ten groups [percolation:1].', '- [percolation:1]: "no effect"',
+                     'The threshold vanishes [percolation:1]. [percolation:2] says "no effect".',
+                     '- It vanishes [percolation:1]\n- [percolation:2] says "no effect"',
                      'It vanishes. [percolation:1] says "no effect".', '"no effect" [percolation:1]\nIt vanishes.', '"No effect."\n[percolation:1]',
                      'They found "no effect" in what they\nread [percolation:1].', '"no *effect*" [percolation:1]',
                      '"a finite threshold" [percolation:1] and "threshold vanishes" [percolation:2]', '"epidemic threshold" [percolation:1] and "no effect" [percolation:2]',
@@ -140,6 +143,8 @@ class LibraryTests(unittest.TestCase):
                      'Some call this "herd immunity." The threshold vanishes [percolation:1].',
                      '"threshold vanishes" [percolation:1]. Some call this "herd immunity".',
                      'It "vanishes." [percolation:1] Some call this "herd immunity".', 'It vanishes [percolation:1].\n- "Herd immunity" is a name.',
+                     '"threshold vanishes" [percolation:1], whereas [percolation:2] says "a finite threshold" and [percolation:1] agrees',
+                     '[percolation:1] says "threshold vanishes", [percolation:2] says "a finite threshold" and [percolation:1] agrees',
                      '[percolation:1] says "threshold vanishes" while [percolation:2] says "a finite threshold"',
                      '"the epidemic threshold *vanishes*" [percolation:1]', '"the **epidemic threshold** vanishes" [percolation:1]',
                      '"a finite threshold of *0.25*" [percolation:2]', "The networks' size and its authors' words, 'threshold vanishes' [percolation:1]",
@@ -182,7 +187,9 @@ class LibraryTests(unittest.TestCase):
                                    ("eutils.ncbi.nlm.nih.gov", "/entrez/eutils/efetch.fcgi?db=gds&db=pmc&id=1", True),
                                    ("www.ncbi.nlm.nih.gov", "/pmc?term=x", True), ("www.ncbi.nlm.nih.gov", "/geo/../pmc/articles/PMC1/", True),
                                    ("www.ncbi.nlm.nih.gov", "/research/bionlp/RESTful/pmcoa.cgi/BioC_json/1/unicode", True),
-                                   ("ftp.ncbi.nlm.nih.gov", "/pub/pmc/x", True), ("pubchem.ncbi.nlm.nih.gov", "/rest/pug/compound/cid/1/JSON", False),
+                                   ("ftp.ncbi.nlm.nih.gov", "/pub/pmc/x", True), ("ftp.ncbi.nlm.nih.gov", "/pub/", True),
+                                   ("ftp.ncbi.nlm.nih.gov", "/genomes/x", False), ("ftp.ncbi.nlm.nih.gov", "/pub/clinvar/x", False),
+                                   ("ftp.ncbi.nlm.nih.gov", "/pub/../pub/pmc/x", True), ("pubchem.ncbi.nlm.nih.gov", "/rest/pug/compound/cid/1/JSON", False),
                                    ("pubmed.ncbi.nlm.nih.gov", "/1/", True), ("export.arxiv.org", "/abs/1", True), ("notarxiv.org", "/", False)):
             with self.subTest(host=host, path=path):
                 self.assertEqual(library.paper_url(host, path), closed)

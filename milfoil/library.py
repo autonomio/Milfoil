@@ -25,8 +25,8 @@ _MARK = re.compile(r"\[([a-z0-9_-]+):(\d+)\]")
 # In an answer, any bracket may hold marks: one, or several in a row.
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 # A lens and its passages: one number, or a list or range of them after one name.
-_NAMED = re.compile(r"(?<![\w-])([a-z][a-z0-9_-]*)\s*:\s*(\d+(?:\s*(?:,|;|&|\band\b|[-–—])\s*\d+(?![\w:]))*)(?!\w|[.:]\d)", re.I)
-_RANGE = re.compile(r"(\d+)(?:\s*[-–—]\s*(\d+))?")
+_NAMED = re.compile(r"(?<![\w-])([a-z][a-z0-9_-]*)\s*:\s*(\d+(?:(?:[\s,;&/–—-]|\b(?:and|or|to)\b)+\d+(?![\w:]))*)(?!\w|[.:]\d)", re.I)
+_RANGE = re.compile(r"(\d+)(?:\s*(?:[-–—]|\bto\b)\s*(\d+))?")
 # Quotation marks of any style. A quote may run over a line break, never over a blank line. 5" opens no quote, and an
 # apostrophe, or the one after a plural (networks’ size), closes none.
 _QUOTE = re.compile(r"""(?<!\d)"((?:[^"\n]|\n(?!\s*\n))+)"|[“„”]((?:[^“„”\n]|\n(?!\s*\n))+)[”“]|[«»]((?:[^«»\n]|\n(?!\s*\n))+)[»«]"""
@@ -48,8 +48,8 @@ PAPER_HOSTS = ("doi.org", "arxiv.org", "biorxiv.org", "medrxiv.org", "pubmed.ncb
                "mdpi.com", "aps.org", "iop.org", "ssrn.com", "researchgate.net", "projecteuclid.org")
 # NCBI holds papers and public data side by side: only these databases are open there.
 _NCBI_DATA = frozenset("""assembly biosample bioproject bioprojects biocollections blastdbinfo cdd clinvar datasets dbvar gap gds gene
-genome geo geoprofiles gtr homologene ipg nuccore nucleotide popset protein proteinclusters projects-genome pccompound
-pcassay pcsubstance snp sra structure taxonomy variation""".split())
+genome genbank genomes geo geoprofiles gtr homologene ipg nuccore nucleotide popset protein proteinclusters projects-genome pccompound
+pcassay pcsubstance refseq snp sra structure taxonomy variation""".split())
 NO_PAPERS = "Papers are read through the lens library: library:<lens>?<question>"
 
 
@@ -77,6 +77,7 @@ def paper_url(host, path=""):
         return False
     place, _, query = path.partition("?")
     steps = [step for step in unquote(place).lower().split("/") if step]
+    steps = steps[1:] if steps[:1] == ["pub"] else steps  # The file server keeps most of them there.
     if ".." in steps or not steps:
         return True
     if steps[0] == "entrez":
@@ -253,11 +254,11 @@ def _named(bracket, known):
 
 
 def _marks(text, known):
-    """Each group of marks in a text, side by side or in one bracket: where it starts and ends, and what it names."""
+    """Each group of marks in a sentence, side by side or in one bracket: where it starts and ends, and what it names."""
     groups = []
     for bracket in _BRACKET.finditer(text):
         marks = list(_named(bracket[1], known))
-        if marks and groups and not re.search(r"\w", text[groups[-1][1]:bracket.start()]):
+        if marks and groups and not re.search(r"[\w\n]|[.!?]\s", text[groups[-1][1]:bracket.start()]):
             groups[-1] = groups[-1][0], bracket.end(), groups[-1][2] + marks
         elif marks:
             groups.append((bracket.start(), bracket.end(), marks))
@@ -268,8 +269,8 @@ def _quotes(text, groups, titles):
     """Each quote that shares a sentence with a mark, and the marks it may come from.
 
     A quote may hold several sentences. A mark after a full stop, alone or after the paper's title and year, still
-    belongs to the sentence before. In a sentence that opens with a quote every quote belongs to the next mark, or to
-    the last. In one that opens with a mark a quote may belong to the mark on either side."""
+    belongs to the sentence before. A quote belongs to the next mark, or to the last one when none follows. It may also
+    belong to the mark before it, unless that one closes a quote of its own, as in "one" [a:1] and "two" [a:2]."""
     quotes = list(_QUOTE.finditer(text))
     begins, late = [0], []
     for stop in _STOPS.finditer(text):
@@ -293,11 +294,15 @@ def _quotes(text, groups, titles):
         marks = [g for g in groups if begin <= g[0] < end] + [g for at, g in late if at == end]
         if not inside or not marks:
             continue
-        first = inside[0].start() < marks[0][0]
+        # Whether a mark speaks for the quotes after it: no quote stands between it and the mark before, or that one does.
+        opens, done, last = {}, begin, False
+        for group in marks:
+            last = opens[group[0]] = last or not any(done <= q.start() < group[0] for q in inside)
+            done = group[1]
         for quote in inside:
             after = [g for g in marks if g[0] >= quote.end()][:1]
             before = [g for g in marks if g[1] <= quote.start()][-1:]
-            yield next(filter(None, quote.groups())), after or before if first else before + after
+            yield next(filter(None, quote.groups())), after + [g for g in before if not after or opens[g[0]]]
 
 
 def check(answer, sources, asked=""):
