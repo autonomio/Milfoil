@@ -321,8 +321,70 @@ def unpack(document):
         raise ValueError("Invalid inquiry data") from error
 
 
+def _engine_change(old, new):
+    """What differs between the engine that made a receipt and this one, in plain words."""
+    if old.get("milfoil") != new.get("milfoil"):
+        said = [f"It was made by Milfoil {old.get('milfoil')} and this is Milfoil {new.get('milfoil')}"]
+    elif old.get("code") != new.get("code"):
+        said = [f"It was made by Milfoil {old.get('milfoil')} with different code from this copy"]
+    else:
+        said = []
+    if old.get("python") != new.get("python"):
+        said.append(f"Python {old.get('python')} then and {new.get('python')} now")
+    old_deps, new_deps = old.get("dependencies") or {}, new.get("dependencies") or {}
+    if moved := [f"{name} {old_deps[name] or 'missing'} then and {new_deps[name] or 'missing'} now"
+                 for name in old_deps.keys() & new_deps.keys() if old_deps[name] != new_deps[name]]:
+        said.append(", ".join(sorted(moved)))
+    if new_deps.keys() - old_deps.keys():
+        said.append("this engine also records " + ", ".join(sorted(new_deps.keys() - old_deps.keys())))
+    if old.get("kernels") != new.get("kernels"):
+        said.append("its numeric kernels differ")
+    return "; ".join(said) or "Its engine record differs"
+
+
+def _verdicts(result):
+    return sorted((e["claim_id"], e["solver"], e["status"]) for e in evidence_rows(result))
+
+
+def compare_receipt(recorded, fresh):
+    """Why a fresh response differs from a recorded one, and whether its results still agree.
+
+    A receipt names the engine that ran it, so one made by another Milfoil never matches byte for byte.
+    That is not a mismatch: what decides is whether the plan and the results come out the same.
+    """
+    old, new = recorded.get("result", {}), fresh["result"]
+    if isinstance(old.get("plan"), dict) and isinstance(new.get("plan"), dict) and \
+            old["plan"].get("engine") != new["plan"].get("engine"):
+        change = _engine_change(old["plan"]["engine"] or {}, new["plan"]["engine"] or {})
+        plan_same = canonical({k: v for k, v in old["plan"].items() if k not in ("engine", "plan_id")}) == \
+            canonical({k: v for k, v in new["plan"].items() if k not in ("engine", "plan_id")})
+        differs = sorted(k for k in (old.get("result") or {}).keys() | (new.get("result") or {}).keys()
+                         if canonical((old.get("result") or {}).get(k)) != canonical((new.get("result") or {}).get(k)))
+        if plan_same and not differs:
+            return "older_engine", (f"{change}. A receipt names the engine that ran it, so it cannot match byte for "
+                                    "byte, but every planned point and every result comes out the same.")
+        what = ", ".join(differs) if differs else "its plan"
+        return "older_engine_changed", (f"{change}. A receipt names the engine that ran it, so it cannot match byte "
+                                        f"for byte, and here the results differ in {what}.")
+    if "plan" in old or "plan" in new:  # The same engine gave another answer: that is a mismatch.
+        return "mismatch", "The same engine returns a different response for the same request."
+    try:
+        same_verdicts = _verdicts(old) == _verdicts(new) and bool(_verdicts(new))
+    except (KeyError, TypeError, ValueError):
+        same_verdicts = False
+    if same_verdicts:
+        return "details_changed", ("Every solver reaches the verdict it recorded, but what it wrote about it differs. "
+                                   "This receipt does not name the Milfoil that made it, and a newer Milfoil writes "
+                                   "its solvers' findings out in more detail.")
+    return "mismatch", "The recorded response differs from what this engine returns for the same request."
+
+
 def replay(thread, *, events="local"):
-    """Explicit local verification of check receipts. Never call the language model."""
+    """Explicit local verification of check receipts. Never call the language model.
+
+    Each report says whether the receipt matched byte for byte, whether its results were reproduced
+    (exactly, or by a newer engine that comes to the same plan and results) and why, in plain words.
+    """
     unpack(thread)
     reports = []
     for n, turn in enumerate(thread["turns"], 1):
@@ -332,16 +394,14 @@ def replay(thread, *, events="local"):
                 response = agent.run(request)
             matched = False
             if not response["ok"]:
-                reason = response["message"]
+                outcome, reason = "unavailable", response["message"]
             elif failures := [e for e in evidence_rows(response["result"])
                               if e["status"] in ("error", "unavailable", "skipped")]:
-                reason = ", ".join(f"{e['solver']} {e['status']}" for e in failures)
+                outcome, reason = "unavailable", ", ".join(f"{e['solver']} {e['status']}" for e in failures)
             elif digest([request, response]) != check["receipt_id"]:
-                old = check["response"].get("result", {}).get("plan", {})
-                new = response["result"].get("plan", {})
-                reason = ("Experiment runtime changed" if old.get("engine") != new.get("engine")
-                          else "Recorded response differs")
+                outcome, reason = compare_receipt(check["response"], response)
             else:
-                matched, reason = True, "Exact receipt match"
-            reports.append(dict(turn=n, check=i, matched=matched, reason=reason))
+                matched, outcome, reason = True, "matched", "Exact receipt match"
+            reports.append(dict(turn=n, check=i, matched=matched, reproduced=outcome in ("matched", "older_engine"),
+                                outcome=outcome, reason=reason))
     return reports
