@@ -15,6 +15,7 @@ from .inquiry import (Answer, Design, Formulation, KeptPull, KeptRerun, Layout, 
                       _coverage, _design, _excused, _played, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .project_world import Pin
+from . import library
 from .public_data import MAX_SOURCES, Source
 from .ticket import Ticket
 from .tracing import destination
@@ -58,7 +59,7 @@ class _Turn(Record):
     previous: str | None
     checks: list[_Check] = Field(max_length=12)
     justifications: list[Justification] = []
-    sources: list[Source] = Field(default_factory=list, max_length=MAX_SOURCES)
+    sources: list[Source] = Field(default_factory=list, max_length=MAX_SOURCES + library.MAX_READS)
     inspected: dict | None = None
     answer: Answer | None
     id: str | None = None

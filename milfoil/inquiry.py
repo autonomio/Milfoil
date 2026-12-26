@@ -27,6 +27,7 @@ from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, validate_files
 from .manifest import VERSION, Manifest, Number, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt, ranges
+from . import library
 from .public_data import MAX_SOURCES, fetch
 from .rerun import adjustable, held as rerun_held, request as rerun_request
 from .research_settings import Research
@@ -1176,7 +1177,13 @@ def context_for(book, recalled=(), project=None):
                 lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=solver_guide(),
                 bindings=solver_bindings(design["solvers"]),
                 templates=[template(k) for k in design["lenses"]], checks=checks,
-                plot_sources=list(_plot_sources(current["checks"])))
+                plot_sources=list(_plot_sources(current["checks"])),
+                **({"library": library.lenses()} if library.lenses() else {}))
+
+
+def _within_budget(urls):
+    reads = sum(url.startswith(library.PREFIX) for url in urls)
+    return reads <= (library.MAX_READS if library.lenses() else 0) and len(urls) - reads <= MAX_SOURCES
 
 
 def _check_citations(answer, context):
@@ -2426,7 +2433,7 @@ class Inquiry:
         elif isinstance(reply, _Read):
             sources = turn.get("sources", [])
             if (reply.answer or reply.checks or turn["checks"]
-                    or len(sources) + len(reply.fetch) > MAX_SOURCES):
+                    or not _within_budget([s["url"] for s in sources] + reply.fetch)):
                 raise ValueError("Request up to four public URLs in total before checks or an answer")
             activity.report("fetching", count=len(reply.fetch))
             fetched = fetch(reply.fetch)
@@ -2559,6 +2566,8 @@ class Inquiry:
                     finding.premise_claim_ids = [*finding.premise_claim_ids, prior]
             if self.project:
                 turn["world"] = self.project.pin(turns[:-1], reply.answer.findings)
+            if library.lenses():
+                library.check(reply.answer, [s for t in [*turns[:-1], turn] for s in t.get("sources", [])])
             turn["answer"] = validate_answer(reply.answer, turn["checks"], new=True, sources=turn.get("sources", []))
             if turn["checks"]:
                 execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))
