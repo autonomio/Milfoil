@@ -647,6 +647,16 @@ class SolversAlwaysWork(unittest.TestCase):
         row, = (row for row in evidence_rows(desk.book["turns"][0]["checks"][2]["response"]["result"]))
         self.assertEqual((row["status"], row["details"]["within_target"]), ("inconclusive", False))
 
+    def test_a_reading_writes_what_it_cannot_format_as_it_came(self):
+        # Only a number is written to its figures. Anything else in a row's target or state is written as it came, so
+        # a pause never fails on how a solver wrote what it computed.
+        from milfoil.inquiry import _reading
+        self.assertEqual(_reading(dict(value=1.5, unit="K", target=["low", "high"], within_target=False)),
+                         "computed 1.5 K, outside the claim's target of low to high")
+        self.assertEqual(_reading(dict(value=2.0, fluid="Water", state=dict(T="warm", P=101325.0))),
+                         "computed 2 for Water at T warm and P 101325")
+        self.assertIsNone(_reading(dict(value=True)))
+
     def test_a_solver_that_held_a_claim_of_the_question_is_not_paused(self):
         # CoolProp holds water's density at body temperature and misses blood's thickness with water's. It took the
         # question, so a pause citing the claim it missed is refused, and its finding says what it found.

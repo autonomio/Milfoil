@@ -1377,8 +1377,10 @@ def _reading(details):
     an equation of state cannot tell a false claim from a target tighter than the model, or from a fluid standing in
     for another. The value is still a finding against the claim, so a pause says what was computed rather than that
     the solver could not decide."""
-    # The value it computed, to five figures, and the numbers the claim gave it as they were sent.
-    value, given = details.get("value"), lambda number: format(number, ".15g")
+    # The value it computed, to five figures, and the numbers the claim gave it as they were sent. Anything else is
+    # written as it came.
+    value = details.get("value")
+    given = lambda number: format(number, ".15g") if type(number) in (int, float) else str(number)
     if type(value) not in (int, float):
         return None
     text = f"computed {value:.5g}" + (f" {details['unit']}" if isinstance(details.get("unit"), str) else "")
