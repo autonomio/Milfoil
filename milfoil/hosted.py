@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 from threading import RLock
 
+from formalgen import fence, milfoil as solvers
+
 from .inquiry import Inquiry
 from .providers import Providers
 from .research_settings import Research
@@ -78,5 +80,8 @@ class PortalServer(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     os.umask(0o077)
+    # Each claim runs in a process of its own, so one that never settles stops alone and every desk goes on answering.
+    solvers.FENCED = True
+    fence.start()
     with PortalServer(("0.0.0.0", 8766), "/data") as server:
         server.serve_forever()
