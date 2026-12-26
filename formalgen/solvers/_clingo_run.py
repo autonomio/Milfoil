@@ -2306,7 +2306,14 @@ def work(job):
                dropped=[program.items[k]["id"] for k in sorted(noted["__rem"])],
                largest=main.largest, ground=[main.ground], ruled=[], ruled_more=0)
     if ruled or not cases:
-        _give_up(program, unknown, arises, ruled, cases, out)
+        try:
+            _give_up(program, unknown, arises, ruled, cases, out)
+        except TooLong:
+            raise
+        except Stopped:
+            # It grounds the rules once more, within what the whole job may still spend. The answer found stands, and so
+            # does what to give up for each combination worked through before it ran out, each written whole.
+            out["give_up_left"] = "stopped"
     reference = sum(1 << k for k, item in enumerate(job["unknowns"]) if item.get("usual"))
     _doubts(program, [*facts, *choices, *rules, *probes], unknown, arises, silent, reference, combos, out, atoms)
     # Every atom once, in the order each answer lists its atoms in, so the parent can list them so too.

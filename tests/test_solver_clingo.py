@@ -1624,6 +1624,37 @@ class FifthReviewTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
+class SixthReviewTests(unittest.TestCase):
+    """What a sixth review found, fixed, and kept fixed here."""
+
+    stopped = GuardReviewTests.stopped
+    ran_out = "The search ran out before it found the fewest rules or facts to give up."
+
+    # S1. Where the rules rule out a combination, or leave no case, the search for what to give up grounds them once more,
+    # against the same count of ordering work as the search. Where the count ran out there, the answer the search had
+    # found was lost, and the stop said the search had not begun. Each of these answered on main in 4.0 to 5.9 s.
+
+    def test_a_stop_while_it_looks_for_what_to_give_up_keeps_the_answer(self):
+        wrapped = "f(" * 190 + "X" + ")" * 190
+
+        def chain(values, rule, unknowns):
+            return binding([f"b(1..{values})."], [f"d1({wrapped}) :- b(X).", *[f"d{k + 1}({wrapped}) :- d{k}(X)." for k in range(1, 48)],
+                                                  "q :- d48(X), d48(Y), Y < X.", rule], unknowns, ask=["q/0"])
+
+        for question in (chain(4, ":- late.", ["{ late }."]),
+                         chain(3, "ok :- not ok, sick(anna), q.", ["{ sick(anna) }.", "{ home(anna) } :- ok."])):
+            with self.subTest(rule=question["rules"][-1]["text"]):
+                evidence = run(question)
+                self.assertEqual(evidence.status, "supported", evidence.details)
+                self.assertIn("In the one case the rules leave open, q.", evidence.details["says"])
+                self.assertEqual(evidence.details["give_up_left"], "stopped")
+        rules = ["t(f(X),N+1) :- t(X,N), N < 20000.", "d(X) :- t(X,20000).", "ok :- t(a,0).", ":- 1 { d(X) : d(X), d(Y), Y < X }."]
+        evidence = run(binding(["t(a,0).", "t(b,0)."], rules, ask=["ok/0"]))
+        self.assertEqual(evidence.status, "counterexample", evidence.details)
+        self.assertTrue(evidence.details["says"].startswith(f"These rules cannot all hold at once. {self.ran_out}"), evidence.details["says"])
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
     """clingo's counts of a job, pinned. ground and named come from grounding, the same code on every platform, so they
     are pinned everywhere. conflicts and models follow clasp's search, and so does the digest of the whole evidence: each
@@ -1795,18 +1826,23 @@ class LivingFormTests(unittest.TestCase):
                             dict(text="heir(C) :- adopted(aunt,C), not will.", means="so does a child she adopted", source="the act"),
                             dict(text="heir(charity) :- will.", means="the will leaves it all to charity", source="the will")],
                      ask=["heir/1"], words={"heir/1": "{0} inherits"})
+        # And a search for what to give up that ran out before it reached the combination the rules rule out, as one that
+        # grounds terms nested deep can (SixthReviewTests), where the answer says so.
+        ran_out = binding(["go."], ["q :- go.", ":- late."], ["{ late }."], ask=["q/0"])
         results = {}
         for key, parameters in [*((key, QUESTIONS[key]["binding"]) for key in ("inheritance", "cafe", "migraine", "wedding", "castle")),
-                                ("never", never)]:
+                                ("never", never), ("ran_out", ran_out)]:
             job = engine.binding(parameters)
             got = engine._isolated(job)
+            if key == "ran_out":
+                got = {**got, "ruled": [], "give_up_left": "stopped"}
             details = engine.read(job, got)[1]
             reading = engine._Reading(job, got)
             expected = {}
             for mask in reading.combos:
                 answer = reading.answer(mask)
                 if answer is None:
-                    expected[mask] = dict(headline=None)
+                    expected[mask] = dict(headline=None, detail=engine._RAN_OUT if got.get("give_up_left") else None)
                     continue
                 words = reading.claimed(answer) if reading.claim else reading.told(answer)
                 besides = reading.besides(answer) if reading.claim else ""

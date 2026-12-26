@@ -117,6 +117,7 @@ for (const [name, {check, expected}] of Object.entries(results)) {
     expect(current(root) === mask, `${name} ${label}: the ringed square is ${current(root)}, not ${mask}`);
     if (want.headline === null) {
       expect(/^(No case fits|These rules cannot all hold)/.test(headline), `${name} ${label}: "${headline}" where the rules rule it out`);
+      if (want.detail) expect(text(root, ".clingo-detail") === want.detail, `${name} ${label}: "${text(root, ".clingo-detail")}", where the engine said "${want.detail}"`);
     } else {
       expect(headline === want.headline, `${name} ${label}: "${headline}", where the engine read "${want.headline}"`);
       const counts = want.open === 1 ? "The rules leave this one case open." :
