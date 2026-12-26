@@ -17,6 +17,7 @@ from milfoil import looking, presentation
 from milfoil.activity import Cancelled
 from milfoil.inquiry import Inquiry, Reply, _calculate, _design, codex_turn, context_for, parse_reply
 from milfoil.manifest import digest
+from milfoil.resolvent import record_for
 from milfoil.workbench import API, experiments, inquiry_view, serve
 
 
@@ -124,8 +125,10 @@ def fake_codex(test, *plan):
     codex = home / "codex"
     codex.write_text(f"#!{sys.executable}\n{CODEX}")
     codex.chmod(0o700)
-    test.enterContext(patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"),
-                                 MILFOIL_CODEX=str(codex)))
+    # The solvers run in this process, and PyTensor keeps compiled code under the first home it sees, so it keeps its own.
+    test.enterContext(patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"), MILFOIL_CODEX=str(codex),
+                                 PYTENSOR_FLAGS=os.environ.get("PYTENSOR_FLAGS",
+                                                               f"base_compiledir={Path.home() / '.pytensor'}")))
     return home
 
 
@@ -198,6 +201,18 @@ def automatic(*elements, discussion=True):
     return reply
 
 
+# What the tank's run found, with what its interval claim found, as every answer says of its chosen solvers.
+TANK_FOUND = dict(check=0, reading=None, statement="The tank passes 19 L once inflow exceeds 3.75 L/s. Interval "
+                                                   "encloses the final volume in 16 to 20 L over inflows of 3 to 4 L/s.")
+
+
+def tank(*elements):
+    """A native answer about the tank's run."""
+    reply = automatic(*elements, discussion=False)
+    reply["answer"]["findings"] = [TANK_FOUND]
+    return reply
+
+
 def prepare(design):
     return dict(checks=[], answer=None, prepare=dict(**design, basis="Compare outcomes under the stated inputs."))
 
@@ -214,11 +229,27 @@ def look(desk):
     send(desk, "respond", reply=checks())
 
 
+def found(desk, reply):
+    """An answer that says nothing of its findings, on a turn that chose solvers, with one for each run in the words of
+    its own record, for tests about something else. An answer says what every chosen solver found."""
+    turn = desk.book["turns"][-1]
+    runs = [index for index, check in enumerate(turn["checks"])
+            if check["response"]["ok"] and check["request"]["operation"] in ("experiment", "evaluate")]
+    if not isinstance(reply, dict) or not reply.get("answer") or "findings" in reply["answer"] or not runs \
+            or not _design(turn)["solvers"]:
+        return reply
+    return reply | dict(answer=reply["answer"] | dict(findings=[dict(reading=None, check=index, statement=record_for(
+        turn["checks"][index], turn.get("replayed"))["claim"]["statement"][:1024]) for index in runs]))
+
+
 def send(desk, action, **data):
-    """An answer that says nothing of the lenses gets the readings of its turn's own runs."""
+    """An answer that says nothing of the lenses gets the readings of its turn's own runs, and one that says nothing of
+    its findings gets them from its records."""
     reply = data.get("reply")
     if isinstance(reply, dict) and reply.get("answer") and "through" not in reply["answer"]:
-        data["reply"] = reply | dict(answer=reply["answer"] | readings(desk.book["turns"][-1]))
+        reply = reply | dict(answer=reply["answer"] | readings(desk.book["turns"][-1]))
+    if reply is not None:
+        data["reply"] = found(desk, reply)
     return desk.update(dict(action=action, revision=desk.revision, **data))
 
 
@@ -239,9 +270,9 @@ class InquiryTests(unittest.TestCase):
         from milfoil import chat
         from milfoil.hosted import Workspace, Shares
 
-        bad = automatic(discussion=False)
+        bad = tank()
         del bad["answer"]["elements"]
-        turn = (prepare(DESIGN), checks(), bad, automatic(discussion=False))
+        turn = (prepare(DESIGN), checks(), bad, tank())
         home = fake_codex(self, *[dict(reply=r) for r in turn * 3])
         self.enterContext(patch.dict(os.environ, PATH=str(home) + os.pathsep + os.environ["PATH"]))
         cli = home / ".codex"
@@ -435,10 +466,10 @@ class InquiryTests(unittest.TestCase):
             parse_reply(raw, {})
 
     def test_automatic_codex_retry_interprets_the_existing_receipt(self):
-        short = automatic(discussion=False)
+        short = tank()
         short["answer"]["choices"].pop()
         home = fake_codex(self, dict(reply=checks()), dict(exit=1, stderr="Not logged in"),
-                          dict(reply=short), dict(reply=automatic(discussion=False)))
+                          dict(reply=short), dict(reply=tank()))
         desk = Inquiry(responder=codex_turn)
         self.addCleanup(desk.db.close)
         self.assertEqual(desk.state()["agent"], "GPT-6.3 Astra · Ultra")
@@ -475,7 +506,7 @@ class InquiryTests(unittest.TestCase):
 
     def test_unfinished_writing_recovers_from_saved_checks_without_repeating_work(self):
         writing = dict(writing=["Private fragment"] * 400, orphan=True, silent=1, exit=1)
-        home = fake_codex(self, dict(reply=checks()), writing, dict(reply=automatic(discussion=False)))
+        home = fake_codex(self, dict(reply=checks()), writing, dict(reply=tank()))
         desk = Inquiry(responder=codex_turn, monitored=True)
         self.addCleanup(desk.db.close)
         with patch("milfoil.codex_session.monotonic", side_effect=range(1000)):
@@ -618,7 +649,7 @@ class InquiryTests(unittest.TestCase):
                                  dict(status="checking", elapsed=155, index=1, count=2)])
 
     def test_this_desk_lists_its_experiments_while_they_run_and_never_logs_them(self):
-        fake_codex(self, dict(reply=checks()), dict(events=4, pause=.2, reply=automatic(PLOT, discussion=False)))
+        fake_codex(self, dict(reply=checks()), dict(events=4, pause=.2, reply=tank(PLOT)))
         desk = Inquiry(responder=codex_turn, monitored=True)
         self.addCleanup(desk.db.close)
         running = []
@@ -868,7 +899,7 @@ class InquiryTests(unittest.TestCase):
         preview = checked["previews"]["0"]
         self.assertEqual(preview.keys(), {"case", "x", "y", "note"})
         self.assertRegex(preview["note"], r"^Volume rises from [\d.]+ L to [\d.]+ L as inflow goes from ")
-        ready = request(data=dict(action="respond", revision=checked["revision"], reply=automatic(PLOT, discussion=False)))
+        ready = request(data=dict(action="respond", revision=checked["revision"], reply=tank(PLOT)))
         self.assertEqual(ready["thread"]["phase"], "ready")
         self.assertEqual(ready["drawings"]["0"]["figure"]["y"], "volume")
         # The canvas reads in the asker's units. The receipt keeps the lens's own.

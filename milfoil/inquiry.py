@@ -50,6 +50,11 @@ def _here(name):
     return name in CARDS and (CARDS[name].hosted or solving.LOCAL)
 
 
+def _offered(selected):
+    """The solvers people can pick on this desk that are not selected: what a pause may propose and an answer suggest."""
+    return [name for name, card in CARDS.items() if card.offered and _here(name) and name not in selected]
+
+
 def solver_guide():
     """What each solver does on this desk."""
     return {name: [always, *([_ALSO[name]] if name in solving.FULLER else []), *rest] for name, (always, *rest) in SOLVER_GUIDE.items()
@@ -146,8 +151,56 @@ class Limit(Record):
 
 
 class NoRun(Record):
+    # Saved turns keep all three. A new turn has none unless every lens it looks through is broken: it runs them and
+    # every chosen solver. What a chosen solver cannot take is a Pause.
     kind: Literal["discussion", "clarification", "unsupported"]
     reason: str
+
+
+class Pause(Record):
+    """A chosen solver given up on this turn, once it read its claim for this question and could not take it, with one
+    solver that is not selected to take its place. Where every solver this desk runs is chosen, one it cannot run, one
+    not installed on it or one Milfoil itself failed on has none: the person runs the question where it runs or installs
+    it, or answers without it."""
+    solver: str
+    tried: str = Field(max_length=600)
+    why: str = Field(max_length=600)
+    alternative: str | None
+
+
+class _Pause(Pause):
+    solver: str = Field(description="A chosen solver that read its claim for this question this turn and found a "
+                                    "counterexample or could not decide, one not installed here, one Milfoil itself "
+                                    "failed on with two different claims, or one this desk cannot run")
+    tried: str = Field(max_length=600, description="What you sent it for this question, in plain words")
+    why: str = Field(max_length=600, description="Why it cannot take this question, in plain words")
+    alternative: str | None = Field(description="One solver from solvers that is not selected, whose kind of answer this "
+                                                "question needs. Null only once every solver this desk runs is chosen, "
+                                                "for one it cannot run, one not installed here or one Milfoil itself "
+                                                "failed on")
+
+
+class Paused(Pause):
+    """A pause as its turn keeps it: what Milfoil saw of the attempt, the saved check it ran in if it ran, what the
+    attempt came to and how the researcher answered. attempt: counterexample or inconclusive where the solver read its
+    claim, unavailable where it is not installed on the desk, error where Milfoil itself failed on two different claims
+    it read, and none where the desk cannot run it. accepted: the alternative runs in the solver's place, or with none
+    the turn answers without it. reply: their own words instead."""
+    seen: str = Field(max_length=600)
+    check: int | None = Field(default=None, ge=0)
+    attempt: Literal["counterexample", "inconclusive", "unavailable", "error"] | None = None
+    accepted: bool = False
+    reply: str = Field(default="", max_length=16000)
+
+    @property
+    def open(self):
+        return not (self.accepted or self.reply)
+
+
+class Suggestion(Record):
+    """A solver people can pick that is not selected, and one plain sentence on what it would add to the question."""
+    solver: str
+    adds: str
 
 
 class Passage(Record):
@@ -268,6 +321,8 @@ class Answer(Record):
     contrast: Contrast | None = None
     files: list[Artifact] = []
     derivations: list[execution.Derivation] | None = None
+    # Solvers the agent offers the researcher for the next turn. Saved answers may have none.
+    suggestions: list[Suggestion] = []
 
 
 class Calculation(Record):
@@ -283,6 +338,7 @@ class Reply(Record):
     limits: list[Limit] = []
     broken: list[Broken] = []
     no_run: NoRun | None = None
+    pause: Pause | None = None
     checks: list[Calculation]
     answer: Answer | None
 
@@ -321,6 +377,10 @@ class _Canvas(Answer):
     elements: list[Passage | Map | Plot | _Visual]
     choices: list[str] = Field(description=_CHOICES)
     reasons: list[str] = Field(description=_REASONS)
+    suggestions: list[Suggestion] = Field(description=(
+        "Solvers from solvers that are not selected and would add to this question, each with one plain sentence in "
+        "adds on what it would settle. The researcher can add them for the next turn. [] for none. A suggestion never "
+        "stands in for running the chosen ones"))
 
 
 class _Read(Reply):
@@ -349,6 +409,7 @@ class _Completion(_Read):
     limits: list[Limit]
     broken: list[Broken]
     no_run: None = Field(description="Always null. Every turn looks through its lenses")
+    pause: _Pause | None
     answer: _Canvas | None
 
 
@@ -458,7 +519,10 @@ naming what it would settle or change. The reader sees it on pausing over the ch
 Avoid generic actions like "Continue". When the question is settled, give the conclusion
 and make the four actions optional follow-ups. Never withhold an answer to prolong a turn.
 Perform one step per reply. Use [] for unused fetch, checks, limits, broken and justify, null for
-unused prepare, follow_up and answer. no_run is always null: every answer comes after its runs.
+unused prepare, follow_up, pause and answer. no_run is always null: every answer comes after its runs,
+and they include every chosen solver. Sources and studies give the models their ranges and data,
+never the answer by themselves. Missing numbers are no reason to stop: take ranges from the
+researcher's words, the sources read this turn or stated assumptions, say which, and calculate.
 Never present an assumed range as a fact about the researcher or their world.
 Follow researcher_preferences for language and presentation when provided. Keep the
 required schema, evidence standards and visual in every answer.
@@ -531,8 +595,9 @@ recommended marks the trial with the most value, which can repeat an earlier one
 For a qualitative test (check and test null), set trials to null and outcome to explanation,
 alternative or inconclusive by comparing the result to the original predictions. If both or
 neither fit, use inconclusive. For older tests use their stated comparison. Send only follow_up,
-checks [] and answer null. Once it is in context, look through the lenses with the new
-observation in view and answer with a revised contrast, without probabilities.
+checks [] and answer null. Once it is in context, prepare when no lenses or solvers are set, look
+through the lenses and work the solvers with the new observation in view, and answer with a revised
+contrast, without probabilities.
 Keep each hypothesis verbatim when its meaning and scope are unchanged, even if its
 standing changes. Revise it when warranted. Keep alternatives that still fit in play.
 In both cases explain what changed or held up, which assumptions still matter and what
@@ -550,15 +615,15 @@ forecasts for the next trial. Respect consent and constraints. If no such test i
 feasible, explain why and set predictions=null. Use contrast=null elsewhere. Never infer rates from personal
 details or make up counts. With insufficient data, offer a useful conditional answer from
 what holds across the range you swept. Do not demand measurements to give guidance.
-For research, review the evidence and the brief first. When no lenses are set or you need
-to fill an empty selection, send only prepare={"lenses":[IDs],"solvers":[IDs],"rubric":
+For research, review the evidence and the brief first. When no lenses or no solvers are set,
+send only prepare={"lenses":[IDs],"solvers":[IDs],"rubric":
 "conditions and decision criterion","basis":"what maps to what, rivals, assumptions and
 how to distinguish them","intervention":null}. This loads specifications once per turn.
 Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
 brief. Choose lenses that each show a different side of the topic, six at most.
-Choose solvers now, by what the question needs to know. solvers says what each one
-always does and cannot do. Use [] if the experiment alone answers it. Claim execution only
-from saved checks.
+Choose at least one solver now, by what the question needs to know. solvers says what
+each one always does and cannot do. Pick those whose kind of answer would settle or bound this
+question, not those that are easiest to run. Claim execution only from saved checks.
 For causal questions with one binary outcome and counts covering comparable occasions
 split among 2–6 mutually exclusive feasible actions, send prepare.intervention even if
 causation is already selected. Give outcome, basis (observed or explicitly supplied illustrative),
@@ -595,7 +660,7 @@ had not seen, a range this wide held nine in ten. State such a forecast with its
 as a bare number. The range takes the inputs as exact and the case as one like those in
 judged_on. Say so where either is in doubt. If the answer rests on a forecast without a range,
 say that nobody has measured how far off it can be.
-With design.lenses already supplied you may proceed directly to checks. Use only the
+With design.lenses and design.solvers both supplied you may proceed directly to checks. Use only the
 current design. The answer's proposal is for future turns and does not change it.
 Write for full-screen slides in plain text. Open with a short headline stating the
 main finding or uncertainty. Use insight to explain why it matters in one or two brief
@@ -656,7 +721,7 @@ For selected lenses with behavior_studies, analyze supplied observations using a
 Use only observed or explicitly hypothetical inputs. Get the exact schema with milfoil behavior R04
 or the corresponding study, forecast or source ID (e.g. next_move, B12). Keep reporting, latent experience and causal effects separate.
 Send the lenses' own runs first with partial=true, read their ranges, then send the joined run
-in the final batch. Put limits on the final batch only. For each check,
+in the final batch. For each check,
 purpose explains its mapping, assumptions and observable. request_json encodes
 {"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}.
 Use templates as syntax only. Replace the question and all example inputs. Use models'
@@ -669,9 +734,8 @@ A plain link needs the exact matching unit string. Any other link is a translati
 other in this topic"}. The input is then plus + times × output, rounded when whole is true, for
 an input that counts. Choose times and plus so the input stays in its domain over the
 whole sweep. No expressions or arrays inside links.
-Include every selected solver across the turn. If <<own only>> genuinely does not
-apply, supply a limits entry {"item":"ID","reason":"specific failed assumption or missing
-input"} for that solver alone. Limits never excuse a lens.
+Include every selected solver across the turn: each one runs, as below. Limits excuse neither a
+lens nor a solver, so send limits [].
 
 Declare each input once. fixed and hypotheses require JSON numbers, never strings,
 fractions or expressions. Rational strings like "1/60" are allowed only for control ticks,
@@ -708,7 +772,9 @@ Give every independent repeat its own observation, or one with "count" for ident
 Without these inputs, compare predictions and state what measurements could distinguish
 rivals. Preserve null or conflicting findings. Information gain ranks measurements.
 
-<<general>> read one small model of the question. When any are selected
+Every chosen solver runs on every research turn, and your work is to find out how each one
+answers this question. Ask what its kind of reasoning can decide here, and write the input that
+puts exactly that to it. <<general>> read one small model of the question. When any are selected
 write that model once and send it as a check of its own, beside the experiments:
 {"version":"milfoil/v1","operation":"evaluate","claims":[{"id":"answer","parameters":
 {"model":MODEL},"stages":[{"solvers":[every selected one of these]}]}]}. bindings.model
@@ -716,8 +782,7 @@ gives the format. After a prepared intervention or a follow_up send it too, befo
 Model what the researcher asked, so that the claim answers it. Take ranges
 from their words, sources read this turn or stated assumptions, and say which. Put every
 result they or a source reported on a quantity in data. It narrows the ranges for all of these solvers.
-Leave out statement, domain and units. Milfoil writes them from the model. These solvers always run, so
-limits cannot excuse them. Tell the reader in plain words what each selected solver found,
+Leave out statement, domain and units. Milfoil writes them from the model. Tell the reader in plain words what each selected solver found,
 from its details.says, including one that could not decide. Work out what the model leaves out:
 ask it as a question of its own and put it in the model. What stays outside must not be able
 to change the answer. Never claim for a solver what solvers says it cannot do. If two of them
@@ -734,7 +799,34 @@ reader why they differ. If it fails twice, send the model without it and say wha
 <<own>> take their own binding in a manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
-nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
+nonintegral bounds. Bind to the actual question: find the part of it this solver decides and
+write that, never a toy that merely runs. Simulation alone is not verification.
+When a chosen solver fails or the engine refuses what you sent, read what it said, correct its
+input and send it again: a request it could not read is no attempt. Where Milfoil says it itself
+failed, nothing you sent is at fault: put the question to that solver another way, in a claim that
+differs. When it does not fit, put the
+question to it another way: another quantity, another claim, its own shape. One that held any claim
+you sent has taken the question: its finding says what it found, and it is not paused. Only after
+it has read a claim you wrote for this question and found a counterexample, could not decide or
+could not run here, or Milfoil itself failed on two different claims it read, you may send pause
+alone, with checks [] and answer null:
+pause={"solver":"ID","tried":"what you sent it, in plain words","why":"why it cannot take this
+question","alternative":"ID"}. Write tried and why as plain sentences of six words or more. A
+chosen solver this desk cannot run takes no input here: pause it before the last batch, saying so
+in tried. The alternative is one solver from solvers that is not selected and runs here, whose kind
+of answer this question needs. Where every solver this desk runs is chosen, none is left for one it
+cannot run, one not installed here or one Milfoil itself failed on: send alternative null. The
+person then runs the question where that one runs, on a local desk or with the command line,
+installs it with Milfoil's solvers extra, or answers without it. A pause never drops a solver by
+itself: the researcher decides. Ask the person; never resume on your own. Either the alternative takes the
+solver's place, on this turn and, where their setup names the solver, on later ones, and your
+checks stay, or they reply in words. pauses lists this turn's pauses and how each was answered:
+accepted when the alternative now runs, or with alternative null when the turn answers without the
+solver, reply with their words. After a reply, work as it says, and pause the same solver again
+only after trying it again.
+answer.suggestions may offer solvers from solvers that are not selected and would add to this
+question, each with one plain sentence in adds on what it would settle. The researcher can add
+them for the next turn. A suggestion never stands in for running the chosen solvers.
 After the last batch, justify any necessary outside work before doing it, then answer. Use comparison.common_hits and identical_by_display for cross-case results. Check
 coverage, numerical precision near thresholds and any omissions. Use the actual retained
 results for the main finding and include the decisive setting and scope in the journal.
@@ -745,10 +837,13 @@ answer.visual or elements only if it shows something more, with a useful title i
 researcher's language. Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
-In answer.findings give one finding per check with operation experiment, keyed by its
-zero-based check index. Give none for evaluate or other supplemental checks. Milfoil keeps
-what the solvers found. Findings are the memory of later turns, so state each on its own: what the
-quantities stand for, which numbers were assumed and what followed.
+In answer.findings give one finding per check with operation experiment or evaluate, keyed by
+its zero-based check index. Give none for other supplemental checks. Every chosen solver needs one
+on a check where it ran: say what it found about the question, from its details.says, a
+counterexample or that it could not decide included, never only that it ran. For an evaluate check
+set reading to null. Milfoil keeps what the solvers reported beside it. Findings are the memory of
+later turns, so state each on its own: what the quantities stand for, which numbers were assumed and
+what followed.
 For each finding list in premise_claim_ids only earlier active claims this result
 actually depends on, using IDs seen in research_state or recalled pages. Use [] for
 independent checks. Shared topics or comparisons alone do not imply dependence.
@@ -816,7 +911,6 @@ def _joined(names, last="and"):
 _OWN = [name for name, card in CARDS.items() if card.offered and card.binding and not card.model]
 _FURTHER = [name for name, card in CARDS.items() if card.offered and card.binding and card.model]
 INSTRUCTIONS = (INSTRUCTIONS.replace("<<general>>", _joined([name for name in GENERAL if CARDS[name].offered]))
-                .replace("<<own only>>", _joined(_OWN, "or"))
                 .replace("<<own>>", _joined([*_OWN, *([f"any further {_joined(_FURTHER, 'or')} claim"] if _FURTHER else [])])))
 
 
@@ -825,7 +919,7 @@ def parse_reply(raw, context):
     recall = raw.pop("recall", None)
     if recall is not None:
         rest = _Read.model_validate(raw)
-        if (rest.answer or rest.checks or rest.fetch or rest.prepare or rest.no_run or
+        if (rest.answer or rest.checks or rest.fetch or rest.prepare or rest.no_run or rest.pause or
                 rest.justify or rest.partial or rest.limits or rest.broken or rest.follow_up):
             raise ValueError("Request a world-model read on its own")
         return Recall.model_validate(recall)
@@ -877,9 +971,47 @@ def _illustrate(answer, checks):
 
 
 def _design(turn):
-    if "formulation" in turn:
-        return Formulation.model_validate(turn["formulation"]).resolve(turn["design"])
-    return turn["design"]
+    design = (Formulation.model_validate(turn["formulation"]).resolve(turn["design"]) if "formulation" in turn
+              else turn["design"])
+    # A solver the researcher took in place of a paused one joins the turn's own choice.
+    taken = [pause["alternative"] for pause in turn.get("pauses", ()) if pause.get("accepted") and pause["alternative"]]
+    if taken:
+        design = design | dict(solvers=[*design["solvers"], *(name for name in taken if name not in design["solvers"])])
+    return design
+
+
+def _excused(turn):
+    """The solvers the researcher gave up on this turn: for the alternative their pause offered, or to answer without
+    one this desk cannot run where it offered none."""
+    return {pause["solver"] for pause in turn.get("pauses", ()) if pause.get("accepted")}
+
+
+def _open_pause(book):
+    """The pause the latest turn waits on, for the researcher to answer. None while anyone else is working."""
+    turn = book["turns"][-1] if book["turns"] else None
+    pause = turn["pauses"][-1] if turn and turn.get("pauses") else None
+    if pause and book["phase"] == "waiting" and not turn["answer"] and not (pause.get("accepted") or pause.get("reply")):
+        return pause
+    return None
+
+
+def _answer_pause(book, event):
+    """The researcher's answer to the open pause. resume takes the alternative, or with none answers without the
+    solver, and a turn replies in words. Taking an alternative also swaps it in for the paused solver in the standing
+    setup, so the next turn starts from the same choice. Answering without one leaves the setup as it is, for a desk
+    that runs it."""
+    *earlier, turn = book["turns"]
+    pause = turn["pauses"][-1]
+    if event.choice is not None or event.design is not None or (event.action == "resume") == bool(event.text.strip()):
+        raise ValueError("Take the solver the pause offers, or answer the pause in words")
+    answered = pause | (dict(accepted=True) if event.action == "resume" else dict(reply=event.text.strip()))
+    design = book["design"]
+    if (answered.get("accepted") and pause["alternative"] and pause["solver"] in design["solvers"]
+            and pause["alternative"] not in design["solvers"]):
+        design = design | dict(solvers=[pause["alternative"] if name == pause["solver"] else name
+                                        for name in design["solvers"]])
+    turn = turn | dict(pauses=[*turn["pauses"][:-1], answered])
+    return book | dict(turns=[*earlier, turn], design=design)
 
 
 def _prepare(turn, reply):
@@ -892,6 +1024,16 @@ def _prepare(turn, reply):
         setup.lenses.append("causation")
     looking.limit(setup.lenses)
     setup.resolve(turn["design"])
+    # A research turn always works solvers. Milfoil builds and runs an intervention's study itself, so one of observed
+    # counts may choose none. Counts made up for illustration settle nothing about the question, so a turn with them
+    # still chooses a solver.
+    observed = intervention is not None and intervention.basis == "observed"
+    if not observed and not turn["design"]["solvers"] and not any(_here(name) for name in setup.solvers):
+        raise ValueError(("Counts made up for illustration settle nothing about this question, so their study stands in "
+                          "for no solver. " if intervention else "")
+                         + f"Choose at least one solver now, by what the question needs to know: {', '.join(_offered([]))}. "
+                         "solvers says what each one always does and cannot do. Pick those whose kind of answer would "
+                         "settle or bound this question, then work out how each one takes it.")
     turn["formulation"] = setup.model_dump()
     if not intervention:
         return reply
@@ -920,9 +1062,11 @@ def _observe(previous, turn, reply):
         return reply
     if reply.answer:
         raise ValueError("Read the updated check before answering")
-    design = turn["design"]
-    prior = _design(previous[report.turn - 1])
-    setup = Formulation(lenses=design["lenses"] or ["causation"], solvers=design["solvers"],
+    design, earlier = turn["design"], previous[report.turn - 1]
+    prior = _design(earlier)
+    # The update works the solvers its study worked, where the researcher's setup names none of its own.
+    worked = [name for name in prior["solvers"] if name not in _excused(earlier)]
+    setup = Formulation(lenses=design["lenses"] or ["causation"], solvers=design["solvers"] or worked,
                         rubric=design["rubric"] or prior["rubric"] or item["outcome"],
                         basis=f"Update {item['outcome']} after {report.test} ({report.summary()}).")
     setup.resolve(design)
@@ -1009,6 +1153,7 @@ def context_for(book, recalled=(), project=None):
                 input=current["input"], selected=current["selected"], design=design,
                 formulation=current.get("formulation"), limits=current.get("limits", []),
                 broken=[item["lens"] for item in current.get("broken", [])],
+                **({"pauses": current["pauses"]} if current.get("pauses") else {}),
                 models={k: lens_spec(k) for k in design["lenses"]},
                 lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=solver_guide(),
                 bindings=solver_bindings(design["solvers"]),
@@ -1099,12 +1244,15 @@ def _request(request, design):
 _CHECKS = 12
 
 
-def _coverage(design, requests, limits, *, partial=False, new=False, broken=()):
+def _coverage(design, requests, limits, *, partial=False, new=False, broken=(), excused=()):
     """Account for each selected lens and solver exactly.
 
-    A new turn runs every lens on its own and all of them together, and every selected general solver on one model.
-    Saved turns may predate those rules."""
-    lenses, solvers, shared, documents = set(), set(), [], []
+    A new turn runs every lens on its own and all of them together, and every chosen solver this desk runs: the general
+    ones on one model, the rest each on a claim of its own. One this desk cannot run is paused, with an alternative or,
+    where every solver it runs is chosen, with none. On a new turn limits excuse nothing. Only a broken lens is missing,
+    and only a solver the researcher gave up on its pause. Saved turns may predate these rules, so they keep the limits
+    they were saved with."""
+    lenses, solvers, ran, shared, documents = set(), set(), set(), [], []
     for request in requests:
         doc = request.get("document", request)
         if request["operation"] == "experiment":
@@ -1124,23 +1272,57 @@ def _coverage(design, requests, limits, *, partial=False, new=False, broken=()):
                     if not claim["parameters"].get("model" if one else solver):
                         raise ValueError(f"Supply a binding for {solver} on {claim['id']}")
                     solvers.add(solver)
-            if one:  # A stage with a prerequisite may be skipped, so it does not count.
+                    # A stage with a prerequisite may be skipped, so on a new turn it does not count.
+                    if not stage.get("requires_support"):
+                        ran.add(solver)
+            if one:
                 shared.append({solver for stage in claim["stages"] if not stage.get("requires_support") for solver in stage["solvers"]})
+    chosen = [solver for solver in design["solvers"] if solver not in excused]
+    away = []
+    if new:
+        # A solver this desk cannot run takes no input here, so the turn pauses it, and the researcher decides.
+        away = [solver for solver in chosen if not _here(solver)]
+        chosen = [solver for solver in chosen if _here(solver)]
+    general = [solver for solver in chosen if solver in GENERAL]
+    joint = not general or any(used.issuperset(general) for used in shared)
+    own = [solver for solver in chosen if solver not in GENERAL and solver not in ran]
     if partial:
         if not design["lenses"]:
             raise ValueError("Select a lens with prepare before submitting intermediate checks")
         if new:
-            looking.cover(design["lenses"], documents, broken, _CHECKS - len(requests))
+            # One evaluate request can hold the claims of every chosen solver still to run, so the rest owes one more.
+            looking.cover(design["lenses"], documents, broken, _CHECKS - len(requests),
+                          owed=int(not joint or bool(own) or bool(away)))
         return
     if not lenses:
         raise ValueError("A run requires a Milfoil experiment manifest beside any solver checks.")
     if new:
         looking.cover(design["lenses"], documents, broken)
-    general = [solver for solver in design["solvers"] if solver in GENERAL]
-    if new and general and not any(used.issuperset(general) for used in shared):
-        raise ValueError(f"Send one evaluate claim with parameters.model and one stage of {', '.join(general)}. "
-                         "A selected solver runs on every turn that calculates, so limits cannot excuse it.")
-    missing = (set(design["lenses"]) - lenses - set(broken)) | (set(design["solvers"]) - solvers)
+        if excuses := [limit.item for limit in limits if limit.item in design["solvers"]]:
+            raise ValueError(f"Limits never excuse a chosen solver. Run {_joined(excuses)}: write its input for this "
+                             "question and send it. If it then fails or does not fit, send pause with what you tried, why "
+                             "it cannot take this question and an alternative.")
+        if limits:
+            raise ValueError("Limits excuse nothing on a new turn, so send limits []. Every lens runs: one that fails "
+                             "on its own worked example goes in broken.")
+        if away:
+            offered, many = _offered(design["solvers"]), len(away) > 1
+            raise ValueError(f"This desk cannot run {_joined(away)}, so nothing can be sent to {'them' if many else 'it'} "
+                             f"here. Before the last batch send pause alone for {'each' if many else 'it'}, saying so in "
+                             "tried, " + (f"with an alternative this desk runs: {_joined(offered, 'or')}." if offered else
+                                          "with alternative null: every solver this desk runs is chosen, so the person "
+                                          f"runs this question where {'they run' if many else 'it runs'}, on a local "
+                                          f"desk or with the command line, or answers without {'them' if many else 'it'}.")
+                             + " The researcher decides.")
+    if new and not joint:
+        raise ValueError(f"Send one evaluate claim with parameters.model and one stage of {', '.join(general)}. Every "
+                         "chosen solver runs on every research turn: work out how that one model asks this question. If "
+                         "one of them still fails or does not fit once you have sent it, send pause with an alternative.")
+    if new and own:
+        raise ValueError(f"Send {_joined(own)} a claim of its own, with the binding bindings gives, written for this "
+                         "question. Every chosen solver runs on every research turn. If one still fails or does not fit "
+                         "once you have sent it, send pause with an alternative.")
+    missing = (set(design["lenses"]) - lenses - set(broken)) | (set() if new else set(chosen) - solvers)
     for limit in limits:
         if limit.item not in missing or not limit.reason.strip():
             raise ValueError("Give one specific limitation per unused lens or solver only")
@@ -1166,6 +1348,110 @@ def _mend(request, message):
     return ""
 
 
+def _claims(request):
+    """The claims a request carries, in an experiment's manifest or an evaluation."""
+    holder = request.get("document") or {} if request["operation"] == "experiment" else request
+    return holder.get("claims") or []
+
+
+# What a saved check's evidence row says a solver did, for a pause that cites it.
+_OUTCOMES = dict(supported="held the claim", counterexample="found a counterexample", inconclusive="could not decide",
+                 unavailable="could not run", skipped="was skipped", error="failed")
+
+
+def _cut(text):
+    """A line of at most 600 characters, as a pause keeps what Milfoil saw."""
+    line = " ".join(str(text).split())
+    return line if len(line) <= 600 else line[:599] + "…"
+
+
+def _said(name, text):
+    """What Milfoil saw of a solver's attempt, in a line the researcher can read."""
+    return _cut(f"{CARDS[name].library if name in CARDS else name} {text}")
+
+
+def _reading(details):
+    """What a solver computed, where its row carries the value, against the claim's target where the value missed it.
+
+    A property read at one state outside the claim's target is marked inconclusive, not a counterexample: one point of
+    an equation of state cannot tell a false claim from a target tighter than the model, or from a fluid standing in
+    for another. The value is still a finding against the claim, so a pause says what was computed rather than that
+    the solver could not decide."""
+    # The value it computed, to five figures, and the numbers the claim gave it as they were sent. Anything else is
+    # written as it came.
+    value = details.get("value")
+    given = lambda number: format(number, ".15g") if type(number) in (int, float) else str(number)
+    if type(value) not in (int, float):
+        return None
+    text = f"computed {value:.5g}" + (f" {details['unit']}" if isinstance(details.get("unit"), str) else "")
+    state = details.get("state")
+    if isinstance(details.get("fluid"), str) and isinstance(state, dict) and state:
+        text += f" for {details['fluid']} at " + " and ".join(f"{key} {given(number)}" for key, number in state.items())
+    target = details.get("target")
+    if details.get("within_target") is False and isinstance(target, list) and len(target) == 2:
+        text += f", outside the claim's target of {given(target[0])} to {given(target[1])}"
+    return text
+
+
+def _input(claim, solver):
+    """What a solver reads of a claim: the one model with what goes beside it, or its own binding."""
+    parameters = claim.get("parameters") or {}
+    return parameters if "model" in parameters else parameters.get(solver)
+
+
+class _Faulted(ValueError):
+    """A check on which Milfoil itself failed running a solver on what it read. The batch is not saved, so this carries
+    what Milfoil saw, by solver and by what each one read, for the desk to keep through the turn."""
+
+    def __init__(self, message, seen):
+        super().__init__(message)
+        self.seen = seen
+
+
+# A saved run is an attempt a pause may cite only where the solver read the claim and could not take it, or could not
+# run on this desk at all because it is not installed. One that held it took the question as it was sent, and a skipped
+# stage never put it to work. A request it could not read is no attempt: the engine refuses it, or the solver's row is
+# an error, and every parse, schema or name it does not know comes back so. Such a batch is not saved, and the agent
+# corrects it and sends it again. Only an error row that names a fault is Milfoil itself failing on what the solver
+# read, and two of them, on two different claims, are an attempt the turn keeps though their batches are not saved.
+_UNFIT = ("counterexample", "inconclusive", "unavailable")
+# What the researcher can do about a chosen solver with nothing left to take its place, by what its attempt came to.
+_INSTEAD = {None: "runs this question where it runs, on a local desk or with the command line",
+            "unavailable": "installs it with Milfoil's solvers extra",
+            "error": "tells you how to go on"}
+# Where a solver worked on the question: it held the claim, found a counterexample or could not decide.
+_WORKED = ("supported", "counterexample", "inconclusive")
+
+
+def _sentence(text, words=6):
+    """Whether a pause says something in plain words: a sentence of six words or more, not a mark."""
+    return sum(any(char.isalpha() for char in word) for word in text.split()) >= words
+
+
+def _found(turn, findings):
+    """Each chosen solver's work in front of the reader: a finding on a check where it worked on the question.
+
+    A solver this desk cannot run has none, nor one the researcher gave up on its pause."""
+    worked = {}
+    for index, check in enumerate(turn["checks"]):
+        for row in evidence_rows(check["response"]["result"]):
+            if row["status"] in _WORKED:
+                worked.setdefault(row["solver"], {})[index] = None
+    cited, excused = {finding.check for finding in findings}, _excused(turn)
+    for name in _design(turn)["solvers"]:
+        where = list(worked.get(name, ()))
+        if name in excused or not _here(name) or cited.intersection(where):
+            continue
+        if not where:
+            raise ValueError(f"{name} has not worked on this question: no check holds what it found, only runs it skipped "
+                             "or could not make. Send it the question again, as bindings gives it, and if it still cannot "
+                             "take it, send pause with " + ("an alternative." if _offered(_design(turn)["solvers"]) else
+                                                            "alternative null: every solver this desk runs is chosen."))
+        raise ValueError(f"Say in answer.findings what {name} found about this question: one finding keyed to check "
+                         f"{_joined([str(index) for index in where], 'or')}, where it worked, stating in plain words what "
+                         "it found there, a counterexample or that it could not decide included.")
+
+
 def _calculate(check, request, activity, index, **links):
     with destination():
         response = agent.run(request)
@@ -1178,10 +1464,25 @@ def _calculate(check, request, activity, index, **links):
         raise ValueError(f"Correct the {request['operation']} request. {response['message']}" +
                          ("." if mend and response["message"][-1:].isalnum() else "") + mend)
     result = response["result"]
-    for row in evidence_rows(result):
+    rows = list(evidence_rows(result))
+    # Where Milfoil itself failed on what a solver read, by what it read, in its own words. A request the engine refused
+    # or a solver could not read never comes back so.
+    faults = {}
+    for row in rows:
+        if row["status"] == "error" and row["details"].get("fault"):
+            claim = next((claim for claim in _claims(request) if claim.get("id") == row["claim_id"]), {})
+            faults.setdefault(row["solver"], {})[digest(_input(claim, row["solver"]))] = (
+                f"{row['details']['fault']}: {row['details'].get('error', '')}")
+    for row in rows:
         if row["status"] == "error":
-            activity.report("check_failed", index=index, reason="solver_error", **summary)
-            raise ValueError(f"Correct {row['solver']} for {row['claim_id']}. {row['details']}")
+            name, fault = row["solver"], row["details"].get("fault")
+            activity.report("check_failed", index=index, reason="solver_fault" if fault else "solver_error", **summary)
+            message = (f"Milfoil itself failed running {name} for {row['claim_id']}: {fault}: "
+                       f"{row['details'].get('error', '')}. That is Milfoil's own failure, not something to correct in "
+                       f"what you sent. Put the question to {name} another way and send it again. Once Milfoil has "
+                       f"failed on two different claims {name} read, you may pause it." if fault else
+                       f"Correct {name} for {row['claim_id']}. {row['details']}")
+            raise _Faulted(message, faults) if faults else ValueError(message)
     activity.report("executed", index=index, **summary)
     return record
 
@@ -1287,6 +1588,11 @@ def validate_answer(answer, checks, *, new=False, sources=()):
         derivation.validate_sources(checks)
     if not answer.title.strip() or not answer.insight.strip():
         raise ValueError("A research turn needs a title and an insight")
+    named = [item.solver for item in answer.suggestions]
+    if (len(set(named)) != len(named) or set(named) - SOLVERS.keys()
+            or any(not item.adds.strip() or len(item.adds) > 240 for item in answer.suggestions)):
+        raise ValueError("Suggest each solver once, from solvers, with one plain sentence in adds on what it would "
+                         "settle, at most 240 characters")
     if (answer.reasons or new and answer.choices) and (len(answer.reasons) != len(answer.choices) or any(
             not reason.strip() or len(reason) > 240 for reason in answer.reasons)):
         raise ValueError(_REASONS)
@@ -1613,6 +1919,8 @@ class Inquiry:
             self.book["id"] = thread_id
         self._stored = row[0] if row else None
         self.layout = Layout().model_dump()
+        # Where Milfoil itself failed on the open turn, which its unsaved batches cannot keep.
+        self.failed = {}
         if self.research:
             self.research.inquiry = self
             self.agent_label = self.research.label
@@ -1621,7 +1929,9 @@ class Inquiry:
 
     def _restore(self, row):
         book = json.loads(row[0])
-        if book["phase"] in ("thinking", "checking") or (book["phase"] == "waiting" and self.responder):
+        # A pause waits for the researcher, whoever answers the rest of the turn.
+        if book["phase"] in ("thinking", "checking") or (book["phase"] == "waiting" and self.responder
+                                                         and not _open_pause(book)):
             book.update(phase="interrupted", error="This turn was left open. Retry to continue.")
         return book
 
@@ -1704,7 +2014,7 @@ class Inquiry:
                        [k for k in source.get("kept", []) if k["turn"] < len(source["turns"])])
         if book["id"] in (self.book["id"], source["id"]):
             raise ValueError("Could not allocate a new inquiry ID. Try again.")
-        if book["phase"] in ("thinking", "checking", "waiting"):
+        if book["phase"] in ("thinking", "checking", "waiting") and not _open_pause(book):
             book.update(phase="interrupted", error="This turn was in progress when saved. Retry to continue.")
         self._commit(book, Layout.model_validate(layout).check(book["turns"]))
         return self.state()
@@ -1712,7 +2022,7 @@ class Inquiry:
     def fork_shared(self, source, turn, sender, file_id):
         """Continue an authorized snapshot without importing it into the library first."""
         with self.lock:
-            if self.book["phase"] in ("thinking", "checking", "waiting"):
+            if self.book["phase"] in ("thinking", "checking", "waiting") and not _open_pause(self.book):
                 raise ValueError("Wait for your current turn to finish.")
             if type(turn) is not int or not 1 <= turn <= len(source["turns"]):
                 raise ValueError("Choose a completed turn to fork.")
@@ -1730,7 +2040,7 @@ class Inquiry:
         with self.lock:
             if revision != self.revision:
                 raise Conflict("The inquiry changed. Review the current turn before importing.")
-            if self.book["phase"] in ("thinking", "checking", "waiting"):
+            if self.book["phase"] in ("thinking", "checking", "waiting") and not _open_pause(self.book):
                 raise ValueError("Wait for the current turn to finish")
             layout = self.layout | dict(left=False, right=False) | view
             return self._copy(source, "import", layout, file_id=report["file_id"])
@@ -1773,7 +2083,8 @@ class Inquiry:
             if event.revision != self.revision:
                 raise Conflict("The inquiry changed. Read the latest turn and retry.")
             action, book = event.action, self.book
-            if self.thread_id is not None and action not in ("turn", "retry"):
+            paused = _open_pause(book)
+            if self.thread_id is not None and action not in ("turn", "retry") and not (paused and action == "resume"):
                 raise ValueError("This agent is bound to a single thread")
             layout = self.layout | event.layout
             if any(layout[k] != self.layout[k] for k in ("page", "focus")) and "inspect" not in event.layout:
@@ -1798,7 +2109,16 @@ class Inquiry:
             elif action == "cancel" and self.activity and self.monitored and self.responder:
                 self.activity.cancel()
                 return self.state()
-            elif book["phase"] in ("thinking", "checking", "waiting"):
+            elif paused and action in ("resume", "turn", "respond"):
+                if action == "respond":
+                    raise ValueError("This turn waits for the researcher to answer the pause. Read the turn again once "
+                                     "they have.")
+                # Taking what it offers swaps the alternative in for the paused solver, or answers without one that
+                # has none. A reply in words goes to the agent instead.
+                book = _answer_pause(book, event) | dict(phase="thinking" if self.responder else "waiting")
+                layout.update(page="current", focus=None, inspect={})
+                launch = True
+            elif book["phase"] in ("thinking", "checking", "waiting") and not paused:
                 if action != "respond" or self.responder:
                     raise ValueError("Wait for the current turn to finish")
                 try:
@@ -1909,6 +2229,84 @@ class Inquiry:
                     Thread(target=self._advance, daemon=True).start()
             return self.state()
 
+    def _faults(self):
+        """Where Milfoil itself failed on the open turn, by solver and by what each one read, until a pause cites it. A
+        batch it failed on is not saved, so only this desk keeps them, and only for that turn."""
+        turn = self.book["turns"][-1]
+        key = (self.book["id"], len(self.book["turns"]), turn["at"])
+        if self.failed.get("turn") != key:
+            self.failed = dict(turn=key, solvers={})
+        return self.failed["solvers"]
+
+    def _paused(self, turn, pause):
+        """A pause the researcher can answer: for a chosen solver still to run that held no claim on this turn, once it
+        read a claim of this question and found a counterexample or could not decide, or could not run because it is
+        not installed here, once Milfoil itself failed on two different claims it read, or for one this desk cannot
+        run. Where every solver this desk runs is chosen, only one that cannot run here or that Milfoil fails on has no
+        alternative: the person runs the question where it runs, installs it, or answers without it."""
+        design, excused = _design(turn), _excused(turn)
+        waiting = [name for name in design["solvers"] if name not in excused]
+        if pause.solver not in waiting:
+            raise ValueError(f"Pause only a chosen solver that still has to run on this turn: {_joined(waiting)}." if waiting
+                             else "No chosen solver is left to pause on this turn. Finish the work and answer.")
+        if not (_sentence(pause.tried) and _sentence(pause.why)):
+            raise ValueError(f"Say in tried what you sent {pause.solver} for this question, and in why why it cannot take "
+                             "it: each in plain words, a sentence of six words or more.")
+        offered, away = _offered(design["solvers"]), not _here(pause.solver)
+        if offered and pause.alternative not in offered:
+            raise ValueError(f"Offer as alternative one solver that is not selected, whose kind of answer this question "
+                             f"needs: {_joined(offered, 'or')}.")
+        seen = check = attempt = None
+        held = any(row["solver"] == pause.solver and row["status"] == "supported"
+                   for saved in turn["checks"] for row in evidence_rows(saved["response"]["result"]))
+        failed = self._faults().get(pause.solver, {})
+        if away:
+            # Nothing can be sent to a solver this desk cannot run, so its pause waits on no attempt.
+            seen = _said(pause.solver, "runs only on a local desk or the command line, not on this one.")
+        elif not held:
+            # One that held any claim of this question has taken it, whatever it found on the others, so only one that
+            # held none looks for a saved check where it read the claim and could not take it, or is not installed,
+            # that no earlier pause on this turn answered for. A request it could not read was never saved.
+            cited = {entry["check"] for entry in turn.get("pauses", ()) if entry.get("check") is not None}
+            for index in reversed(range(len(turn["checks"]))):
+                result = turn["checks"][index]["response"]["result"]
+                row = next((row for row in evidence_rows(result) if row["solver"] == pause.solver
+                            and row["status"] in _UNFIT), None)
+                if row and index not in cited:
+                    # Its own words where it gives them, else what kept it from running or the claim it was sent, after
+                    # any value it computed.
+                    says = row["details"].get("says") or (row["details"].get("reason") if row["status"] == "unavailable"
+                                                          else None) or next(
+                        (claim.get("statement") for claim in _claims(turn["checks"][index]["request"])
+                         if claim.get("id") == row["claim_id"]), None)
+                    check, attempt = index, row["status"]
+                    seen = _said(pause.solver, (_reading(row["details"]) or _OUTCOMES[attempt])
+                                 + (f": {says}" if says else ""))
+                    break
+            # Milfoil itself failed on two different claims it read, where it never held one: what Milfoil saw, in its
+            # own words.
+            if seen is None and len(failed) >= 2:
+                attempt = "error"
+                seen = _said(pause.solver, f"failed on {len(failed)} different claims it read: "
+                                           + "; ".join(dict.fromkeys(failed.values())))
+        if seen is None:
+            raise ValueError(f"{pause.solver} held a claim you sent it on this turn, so it has taken this question and is "
+                             "not paused. Say in a finding what it found about the question, on the claims it did not "
+                             "hold too, and offer in answer.suggestions any solver that would add to it." if held else
+                             f"Before pausing {pause.solver}, send it this question's own claim, written as bindings gives "
+                             "it, for it to read. A request it refused or could not read is no attempt: correct it as its "
+                             "error says and send it again. Pause only once it has read the claim and found a "
+                             "counterexample or could not decide, could not run on this desk, or Milfoil itself failed on "
+                             "two different claims it read.")
+        if not offered and (away or attempt in _INSTEAD):
+            if pause.alternative is not None:
+                raise ValueError(f"Every solver this desk runs is chosen, so none is left to take {pause.solver}'s place. "
+                                 f"Send alternative null: the person then {_INSTEAD[attempt]}, or answers without it.")
+        elif not offered:
+            raise ValueError(f"Every solver this desk offers is chosen, so none is left to offer. Say in a finding what "
+                             f"{pause.solver} found about this question, or put the question to it another way.")
+        return Paused(**pause.model_dump(), seen=seen, check=check, attempt=attempt).model_dump()
+
     def _respond(self, reply):
         activity = self._reply_activity()
         activity.check()
@@ -1918,18 +2316,24 @@ class Inquiry:
             raise ValueError("Give a specific no_run reason only with an answer without any calculations")
         if reply.broken:
             if (reply.checks or reply.answer or reply.prepare or reply.follow_up or reply.justify or reply.limits
-                    or reply.partial or isinstance(reply, _Read)):
+                    or reply.partial or reply.pause or isinstance(reply, _Read)):
                 raise ValueError("Report broken lenses on their own, before anything else")
             turn["broken"] = [*turn.get("broken", []), *self._tickets(turn, reply.broken)]
         if reply.partial and (not reply.checks or reply.limits):
-            raise ValueError("Only intermediate checks can be partial. Give limits on the final batch.")
+            raise ValueError("Only intermediate checks can be partial, and limits excuse nothing, so send limits [].")
         if reply.limits and not reply.checks:
             raise ValueError("Supply limits with checks only")
+        if reply.pause and (reply.checks or reply.answer or reply.prepare or reply.justify or reply.follow_up
+                            or reply.no_run or reply.partial or reply.broken or isinstance(reply, _Read)):
+            raise ValueError("Send pause alone, with checks [] and answer null.")
         if reply.follow_up:
             reply = _observe(turns[:-1], turn, reply)
         if reply.prepare:
             reply = _prepare(turn, reply)
-        if reply.justify:
+        if reply.pause:
+            turn["pauses"] = [*turn.get("pauses", []), self._paused(turn, reply.pause)]
+            phase = "waiting"
+        elif reply.justify:
             if reply.checks or reply.answer or isinstance(reply, _Read):
                 raise ValueError("Submit justifications alone before calculating")
             planned = list(turn.get("justifications", []))
@@ -1978,7 +2382,13 @@ class Inquiry:
                                     draft_id=digest(c.request_json))
                     raise
             try:
-                _coverage(design, previous + requests, reply.limits, partial=reply.partial, new=True, broken=_broken(turn))
+                _coverage(design, previous + requests, reply.limits, partial=reply.partial, new=True, broken=_broken(turn),
+                          excused=_excused(turn))
+                # A research turn always works solvers. A setup without any is filled by prepare first, whatever the
+                # batch holds and after a reported outcome too. Milfoil frames a study it builds itself.
+                if not saved and "formulation" not in turn and not design["solvers"]:
+                    raise ValueError("Choose solvers before calculating: send prepare alone with the lenses and the "
+                                     "solvers this question needs, then work out how each one answers it.")
             except ValueError:
                 activity.report("batch_rejected", reason="selection_coverage", request_ids=list(map(digest, requests)))
                 raise
@@ -2002,7 +2412,13 @@ class Inquiry:
                 for index, (c, request, refs) in enumerate(zip(reply.checks, requests, links), len(saved) + 1):
                     activity.check()
                     activity.report("checking", index=index, count=total, request_id=digest(request))
-                    turn["checks"].append(_calculate(c, request, activity, index, **refs))
+                    try:
+                        turn["checks"].append(_calculate(c, request, activity, index, **refs))
+                    except _Faulted as fault:
+                        # Milfoil's own failure on what a solver read is an attempt, though the batch is not saved.
+                        for name, reads in fault.seen.items():
+                            self._faults().setdefault(name, {}).update(reads)
+                        raise
                 complete = turn.get("replayed", True)
                 for index, check in enumerate(turn["checks"][len(saved):], len(saved) + 1):
                     activity.check()
@@ -2028,8 +2444,15 @@ class Inquiry:
             if report and report.check is not None:
                 # Only a completed study has a finding of its own, as world._entries requires.
                 follow_up.study(turn)
-            if turn.pop("partial", False):
-                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [], new=True, broken=broken)
+            # A full batch was checked as it ran. After a partial one, or once the researcher took what a pause
+            # offered, check the turn again: an alternative runs too.
+            if turn.pop("partial", False) or turn["checks"] and _excused(turn):
+                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [], new=True, broken=broken,
+                          excused=_excused(turn))
+            offered = _offered(_design(turn)["solvers"])
+            if any(item.solver not in offered for item in reply.answer.suggestions):
+                raise ValueError(f"Suggest only solvers that are not selected and run on this desk: {_joined(offered)}."
+                                 if offered else "Every solver this desk offers is chosen. Leave suggestions [].")
             if not turn["checks"]:
                 looking.require(lenses, broken)
                 if any(isinstance(v, Visual) and v.basis == "derived" for v in reply.answer.elements):
@@ -2037,6 +2460,8 @@ class Inquiry:
                 reason = reply.no_run or NoRun(kind="unsupported", reason="Every lens this turn looks through is broken.")
                 turn["no_run"] = reason.model_dump()
             looking.account(reply.answer, turn["checks"], lenses, broken)
+            if turn["checks"]:
+                _found(turn, reply.answer.findings)
             _illustrate(reply.answer, turn["checks"])
             if report and report.check is None and not reply.answer.contrast:
                 raise ValueError("Revise the contrast in the light of the reported outcome")
@@ -2063,7 +2488,15 @@ class Inquiry:
         with self.lock:
             activity.check()
             self._commit(self.book | dict(turns=[*turns[:-1], turn], phase=phase), self.layout)
-            if reply.justify:
+            if reply.pause:
+                if turn["pauses"][-1]["attempt"] == "error":
+                    # Once saved, the pause answers for the failures it cites. After a reply in words, Milfoil fails
+                    # on two more before another.
+                    self._faults().pop(reply.pause.solver, None)
+                # The researcher answers a pause, so this attempt ends here.
+                activity.report("paused", solver=reply.pause.solver, alternative=reply.pause.alternative)
+                self.activity = None
+            elif reply.justify:
                 for item in reply.justify:
                     activity.report("justified", kind=item.kind, justification_id=digest(item.model_dump()),
                                     receipt_ids=[turn["checks"][i]["receipt_id"] for i in item.checks])
@@ -2130,7 +2563,7 @@ class Inquiry:
                         _check_citations(reply.answer, context)
                     if reply.justify and batches >= 12:
                         raise ValueError("Finish the turn with the justifications already saved")
-                    if self._respond(reply)["thread"]["phase"] == "ready":
+                    if self._respond(reply)["thread"]["phase"] == "ready" or reply.pause:
                         return
                     if reply.justify:
                         batches += 1

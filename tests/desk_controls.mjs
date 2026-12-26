@@ -9,6 +9,7 @@ const {rerun} = await import("../milfoil/web/rerun.js");
 const {futures} = await import("../milfoil/web/futures.js");
 const {reading} = await import("../milfoil/web/reading.js");
 const {used, tally, counts, account} = await import("../milfoil/web/used.js");
+const {suggestions} = await import("../milfoil/web/pause.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -75,6 +76,13 @@ for (const [replayed, says, never] of [[true, "reproduced exactly", null], [fals
   account(page, turn, {add, icon, nameOf});
   expect(page.textContent.includes("PHASE did not run"), "the account hides a lens that did not run");
   expect(account(page, {design: {lenses: [], solvers: []}, checks: []}, {add, icon, nameOf}) === null, "a turn without a setup has an account");
+  // A solver taken in a paused one's place counts with the turn's choice, and the paused one says why it gave way.
+  const swapped = used({...turn, pauses: [{solver: "scipy", alternative: "pymc", accepted: true, why: "It fits curves, not doses."},
+                                          {solver: "z3", alternative: "sympy", accepted: false, reply: "Keep it."}]});
+  expect(says(swapped.solvers) === "z3 ran, scipy It fits curves, not doses., pymc ", "solvers after a pause: " + says(swapped.solvers));
+  // One answered without, as no solver was left to take its place, says why and brings no other.
+  const without = used({...turn, pauses: [{solver: "scipy", alternative: null, accepted: true, why: "It runs elsewhere."}]});
+  expect(says(without.solvers) === "z3 ran, scipy It runs elsewhere.", "solvers after a pause without one: " + says(without.solvers));
 }
 
 // The answer opens with what each lens shows. A broken one stands in its place with the link to its ticket.
@@ -578,6 +586,99 @@ const waiter = () => {
   await new Promise(resolve => setTimeout(resolve, 5));
   expect(kept.length === 1 && Object.hasOwn(kept[0].fixed, "__proto__") && kept[0].fixed["__proto__"] === 5,
     `givens named toString and __proto__ that moved are kept as ${JSON.stringify(kept)}`);
+}
+
+// A paused turn says what was tried and offers the solver in its place, and never that it waits for the agent.
+{
+  const page = new Element("div");
+  const surface = {scrollHeight: 0, scrollTop: 0, clientHeight: 0, scrollTo() {}};
+  let taken = 0;
+  const log = notebook(page, {surface, add, button, icon, lensName: String, solverName: id => id.toUpperCase(), stages: {},
+                              onOpen() {}, onRetry() {}, onEdit() {}, onAccept() { taken++; }});
+  const pause = {solver: "a", tried: "Sent it the density of water.", why: "It reads fluids.", alternative: "b",
+                 seen: "A held the claim.", check: 0, accepted: false, reply: ""};
+  const check = {purpose: "Run the sweep", response: {ok: true}, receipt_id: "sha256:0123456789abcdef"};
+  const turn = {input: "Which?", design: {lenses: [], solvers: ["a"], rubric: ""}, checks: [check], replayed: true,
+                pauses: [pause], answer: null};
+  log.update({turn, phase: "waiting"});
+  const text = page.textContent;
+  for (const says of ["Solver paused", "A can’t take this question. It reads fluids.", "Sent it the density of water.",
+                      "A held the claim."])
+    expect(text.includes(says), `a pause should say "${says}"`);
+  expect(!text.includes("Waiting for your agent"), "a paused turn says it waits for the agent");
+  // It came before the last batch, so it stands before the replay that verified the experiments.
+  const order = page.querySelectorAll("li").map(row => row.dataset.entry).join();
+  expect(order === "question,experiments,pause,verified", `the notebook reads ${order}`);
+  // Taking B replaces A in the setup the next turns start from, and the action says so.
+  find(page, "Use B from now on")?.click();
+  expect(taken === 1, "Use B from now on does not take the offered solver");
+  log.update({turn: {...turn, pauses: [{...pause, accepted: true}]}, phase: "thinking"});
+  for (const says of ["Solver replaced", "B took A’s place on this question and in your setup."])
+    expect(page.textContent.includes(says), `a taken alternative should say "${says}"`);
+  expect(!page.textContent.includes("Solver paused"), "a pause already answered still says the solver is paused");
+  expect(!find(page, "Use B from now on"), "a pause already answered still offers its solver");
+  // A solver the agent chose itself gives way on this question only.
+  const own = {...turn, design: {lenses: [], solvers: [], rubric: ""}, formulation: {lenses: ["l"], solvers: ["a"], rubric: ""}};
+  log.update({turn: own, phase: "waiting"});
+  expect(find(page, "Use B instead"), "an alternative to the agent's own choice should change this question only");
+  log.update({turn: {...own, pauses: [{...pause, reply: "Keep A."}]}, phase: "thinking"});
+  for (const says of ["Pause answered", "A could not take this question. You replied: Keep A."])
+    expect(page.textContent.includes(says), `a pause answered in words should say "${says}"`);
+  // With no solver left to take its place, the person runs the question where A runs or answers without it, and the
+  // setup keeps A.
+  const away = {...pause, alternative: null, seen: "A runs only on a local desk or the command line, not on this one.",
+                check: null};
+  log.update({turn: {...turn, pauses: [away]}, phase: "waiting"});
+  for (const says of ["Solver paused", "No solver this desk runs is left to take its place. Run this question where A runs, " +
+                      "on a local desk or with the command line, or answer without it."])
+    expect(page.textContent.includes(says), `a pause with nothing to offer should say "${says}"`);
+  find(page, "Answer without A")?.click();
+  expect(taken === 2, "Answer without A does not answer the pause");
+  log.update({turn: {...turn, pauses: [{...away, accepted: true}]}, phase: "thinking"});
+  for (const says of ["Solver set aside", "A was left out of this question, and stays in your setup."])
+    expect(page.textContent.includes(says), `a pause answered without its solver should say "${says}"`);
+  expect(!page.textContent.includes("null"), "a pause without an alternative names one");
+  // One not installed here says so and how to install it, or to answer without it, and never sends A elsewhere.
+  const missing = {...pause, alternative: null, seen: "A could not run: No module named 'a'", check: 0,
+                   attempt: "unavailable"};
+  log.update({turn: {...turn, pauses: [missing]}, phase: "waiting"});
+  for (const says of ["A could not run: No module named 'a'", "A isn’t installed on this desk, and no solver this desk " +
+                      "runs is left to take its place. Install it with Milfoil’s solvers extra, python -m pip install " +
+                      "'.[solvers]', or answer without it.", "Answer without A"])
+    expect(page.textContent.includes(says), `a pause for a solver not installed here should say "${says}"`);
+  expect(!page.textContent.includes("local desk"), "a solver not installed here is sent to a local desk");
+  // Where Milfoil itself failed, the card says so, with the error Milfoil saw in its own words.
+  const failed = {...pause, seen: "A failed on 2 different claims it read: AttributeError: no attribute 'x'", check: null,
+                  attempt: "error"};
+  log.update({turn: {...turn, pauses: [failed]}, phase: "waiting"});
+  for (const says of ["Milfoil itself failed running A on this question. It reads fluids.",
+                      "A failed on 2 different claims it read: AttributeError: no attribute 'x'", "Use B from now on"])
+    expect(page.textContent.includes(says), `a pause Milfoil failed on should say "${says}"`);
+  expect(!page.textContent.includes("A can’t take"), "a pause Milfoil failed on blames A");
+  log.update({turn: {...turn, pauses: [{...failed, alternative: null}]}, phase: "waiting"});
+  for (const says of ["No solver this desk runs is left to take its place. Answer without A, or reply in your own words.",
+                      "Answer without A"])
+    expect(page.textContent.includes(says), `a pause Milfoil failed on, with nothing to offer, should say "${says}"`);
+  expect(!page.textContent.includes("local desk"), "a solver Milfoil failed on is sent to a local desk");
+}
+
+// An answer's suggestions join the solvers its turn worked with, for the next turn, until the setup holds them.
+{
+  const section = new Element("div");
+  let sent = null;
+  const label = (row, text) => add(row, "span", "caption", text);
+  const turn = {design: {lenses: [], solvers: [], rubric: ""}, formulation: {lenses: ["l"], solvers: ["a", "c"], rubric: ""},
+                pauses: [{solver: "c", alternative: "d", accepted: true, reply: ""}],
+                answer: {suggestions: [{solver: "b", adds: "It would bound the rise."}]}};
+  const tools = {add, button, icon, label, solverName: String, configure: design => { sent = design; }, ready: true, quiet: false};
+  suggestions(section, turn, {design: {lenses: [], solvers: [], rubric: "R"}}, tools);
+  expect(section.textContent.includes("b: It would bound the rise."), "a suggestion should say what it would add");
+  find(section, "Add b")?.click();
+  expect(JSON.stringify(sent) === JSON.stringify({lenses: [], solvers: ["a", "d", "b"], rubric: "R"}),
+         `Add sends ${JSON.stringify(sent)}`);
+  const held = new Element("div");
+  suggestions(held, turn, {design: {lenses: [], solvers: ["a", "b"], rubric: ""}}, tools);
+  expect(!find(held, "Add b"), "a suggestion the setup holds is offered again");
 }
 
 for (const message of failures) console.log(message);

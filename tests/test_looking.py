@@ -12,7 +12,7 @@ from milfoil.workbench import board_turn, inquiry_view
 
 from test_inquiry import JOINED, answer, prepare, reading, readings, send
 
-BOTH = dict(lenses=["balance", "heat"], solvers=[], rubric="Explain it.")
+BOTH = dict(lenses=["balance", "heat"], solvers=["sympy"], rubric="Explain it.")
 TANK = dict(version="milfoil/experiment/v1", kind="simulation", model="balance", question="How full is the tank?",
             fixed=dict(initial=12, outflow=2, duration=4, capacity=20), controls=dict(inflow=["2", "3", "4"]), displays=["volume"])
 WATER = dict(version="milfoil/experiment/v1", kind="simulation", model="heat", question="How fast does the water warm?",
@@ -20,9 +20,20 @@ WATER = dict(version="milfoil/experiment/v1", kind="simulation", model="heat", q
              displays=["temperature_K", "outflow_W"])
 
 
+# The claim the chosen solver works on in every turn here: how full the tank can get.
+FULL = dict(version="milfoil/v1", operation="evaluate", claims=[dict(
+    id="full", parameters=dict(model=dict(
+        quantities=dict(inflow=dict(low=2, high=4, unit="L/s")), result="volume", unit="L", formula="12 + 4*(inflow - 2)",
+        claim=["<=", 20])), stages=[dict(solvers=["sympy"])])])
+
+
 def run(*documents, partial=False):
-    return dict(answer=None, partial=partial, checks=[dict(purpose=doc["question"], request_json=json.dumps(dict(
-        version="milfoil/v1", operation="experiment", action="run", document=doc))) for doc in documents])
+    """A batch of experiments. The last batch of a turn works its chosen solver too, as every turn does."""
+    checks = [dict(purpose=doc["question"], request_json=json.dumps(dict(
+        version="milfoil/v1", operation="experiment", action="run", document=doc))) for doc in documents]
+    if not partial:
+        checks.append(dict(purpose="How full can the tank get?", request_json=json.dumps(FULL)))
+    return dict(answer=None, partial=partial, checks=checks)
 
 
 def broken(lens, topic="How one body warms another over an hour"):
@@ -82,8 +93,11 @@ class LookingTests(unittest.TestCase):
     def test_an_early_batch_leaves_room_for_every_lens(self):
         desk = self.desk()
         extra = [TANK | dict(fixed=TANK["fixed"] | dict(initial=n)) for n in range(11)]
-        self.refused(desk, run(*extra, partial=True), "This leaves room for 1 more checks, and the turn still owes 2")
-        send(desk, "respond", reply=run(*extra[:10], partial=True))
+        self.refused(desk, run(*extra, partial=True), "This leaves room for 1 more checks, and the turn still owes 3",
+                     "and one with the claims of the chosen solvers still to run")
+        # The chosen solver's claim needs room of its own.
+        self.refused(desk, run(*extra[:10], partial=True), "This leaves room for 2 more checks, and the turn still owes 3")
+        send(desk, "respond", reply=run(*extra[:9], partial=True))
         send(desk, "respond", reply=run(WATER, JOINED))
 
     def test_a_reading_rests_on_its_own_lens_and_says_what_stands_for_what(self):

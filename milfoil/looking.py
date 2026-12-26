@@ -237,19 +237,22 @@ def require(lenses, broken=()):
                          "answering. Every turn does, whatever the question.")
 
 
-def cover(lenses, documents, broken=(), room=None):
+def cover(lenses, documents, broken=(), room=None, owed=0):
     """Each lens has a run of its own, one run joins them all, and each follows one input.
 
-    The last batch of a turn completes them. An earlier one says how much room it leaves, which has to hold the rest."""
+    The last batch of a turn completes them. An earlier one says how much room it leaves, which has to hold the rest and
+    the checks the turn owes besides."""
     due, problems = [lens for lens in lenses if lens not in broken], []
     used = [([doc["model"], *(step["model"] for step in doc.get("steps") or [])], doc) for doc in documents]
     alone = {lens: [_crowded(doc) for models, doc in used if models == [lens]] for lens in due}
     joined = [_crowded(doc) for models, doc in used if len(models) > 1 and set(due) <= set(models)]
     missing, unjoined = [lens for lens in due if not alone[lens]], len(due) > 1 and not joined
     if room is not None:
-        if len(missing) + unjoined > room:
-            problems.append(f"This leaves room for {room} more checks, and the turn still owes {len(missing) + unjoined}: one for "
-                            "each lens that has not run on its own and one that joins them all. Send those first.")
+        if len(missing) + unjoined + owed > room:
+            problems.append(f"This leaves room for {room} more checks, and the turn still owes {len(missing) + unjoined + owed}: "
+                            "one for each lens that has not run on its own and one that joins them all"
+                            + (", and one with the claims of the chosen solvers still to run" if owed else "")
+                            + ". Send those first.")
     elif missing:
         problems.append(f"Run {_list(missing)} on {'its' if len(missing) == 1 else 'their'} own, one experiment per lens "
                         "without steps. Every lens runs in every turn. If the topic gives no numbers, sweep the range "

@@ -165,14 +165,17 @@ def _evaluate_backend(name, claim):
             or evidence.status not in STATUSES
             or not isinstance(evidence.details, dict)
         ):
-            raise ValueError("Backend returned evidence outside its contract")
+            raise RuntimeError("Backend returned evidence outside its contract")
         if code and evidence.status != "unavailable":
             evidence = fuller.beside(evidence, found.result())
         _shows(evidence)
         json.dumps(asdict(evidence), allow_nan=False)
         return evidence
     except Exception as error:
-        return Evidence(name, claim.id, kind, "error", {"error": str(error)})
+        # A ValueError is the solver saying what to correct in the request. Anything else is Milfoil itself failing on
+        # a request the engine accepted, so the row names what failed, and nothing the agent sends can mend it.
+        fault = {} if isinstance(error, ValueError) else {"fault": type(error).__name__}
+        return Evidence(name, claim.id, kind, "error", {"error": str(error), **fault})
 
 
 def evaluate(claim, stages, *, first=None):

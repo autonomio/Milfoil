@@ -137,7 +137,12 @@ def _previous(root, sha, incoming, api, legacy):
                 current.pop("sources", None)
             if "justifications" in prior:
                 current["justifications"] = current.get("justifications", [])[:len(prior["justifications"])]
-            for key in ("id", "formulation", "limits", "broken", "no_run", "replayed", "justifications", "follow_up"):
+            if "pauses" in prior:
+                # A pause that waited then may have been answered since.
+                current["pauses"] = [now if before["accepted"] or before["reply"] else
+                                     now | {k: before[k] for k in ("accepted", "reply")}
+                                     for before, now in zip(prior["pauses"], current.get("pauses", []))]
+            for key in ("id", "formulation", "limits", "broken", "no_run", "replayed", "justifications", "follow_up", "pauses"):
                 if key not in prior:
                     current.pop(key, None)
         if canonical(current) != canonical(prior):

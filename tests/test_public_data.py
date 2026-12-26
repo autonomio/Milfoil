@@ -79,11 +79,14 @@ class PublicDataTests(unittest.TestCase):
         check, = batch["checks"]
         request = json.loads(check["request_json"])
         request["document"]["fixed"]["initial"] = 11  # The value the agent reads from the source.
-        request["document"]["claims"] = []
-        batch["limits"] = [dict(item="interval", reason="The original bound uses different inputs.")]
+        # The chosen solver's bound is written again for that value, never excused.
+        request["document"]["claims"][0]["parameters"]["interval"]["expression"][1] = 11
         check["request_json"] = json.dumps(request)
-        home = fake_codex(self, dict(reply=READ), dict(exit=1), dict(reply=batch),
-                          dict(reply=automatic(discussion=False)))
+        concluded = automatic(discussion=False)
+        concluded["answer"]["findings"] = [dict(check=0, reading=None, statement=(
+            "From the 11 L the source reports, the tank ends at 15 to 19 L for inflows of 3 to 4 L/s, and Interval "
+            "confirms it stays at or below 19 L over that range."))]
+        home = fake_codex(self, dict(reply=READ), dict(exit=1), dict(reply=batch), dict(reply=concluded))
         desk = Inquiry(responder=codex_turn)
         self.enterContext(closing(desk.db))
         send(desk, "turn", text="Check reservoir capacity", design=DESIGN)

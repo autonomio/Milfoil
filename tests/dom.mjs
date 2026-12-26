@@ -66,6 +66,7 @@ export class Element {
     for (const node of nodes) parent.insertBefore(node, next);
   }
   get childElementCount() { return this.children.length; }
+  get firstElementChild() { return this.children[0] ?? null; }
   get lastElementChild() { return this.children.at(-1) ?? null; }
   click() { this.onclick?.({target: this, preventDefault() {}}); }
   replaceChildren(...nodes) {

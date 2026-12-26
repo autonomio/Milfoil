@@ -50,6 +50,13 @@ def validate(record):
             raise ValueError("Claim value differs from its statement")
 
 
+def _stated(finding):
+    statement = finding["statement"].strip()
+    if not statement or len(statement) > 1024:
+        raise ValueError("Give each finding a nonempty statement of at most 1024 characters")
+    return statement
+
+
 def _prediction(result, legacy, finding):
     plan, values = result["plan"], result["result"]
     manifest = plan["manifest"]
@@ -61,9 +68,7 @@ def _prediction(result, legacy, finding):
     outcome = dict(name=model)
     rows = values["rows"]
     if finding is not None:
-        statement = finding["statement"].strip()
-        if not statement or len(statement) > 1024:
-            raise ValueError("Give each finding a nonempty statement of at most 1024 characters")
+        statement = _stated(finding)
         reading = finding["reading"]
         if reading is None:
             return statement, outcome, dict(type="qualitative", text=statement), conditions
@@ -116,6 +121,7 @@ def record_for(check, replayed, *, finding=None, legacy=False):
     receipt = check["receipt_id"]
     claim_id, ev, src = record_ids(check)
     simulation = check["request"]["operation"] == "experiment"
+    reported = None
     if simulation:
         statement, outcome, value, conditions = _prediction(result, legacy, finding)
         method = result["plan"]["manifest"]["model"]
@@ -134,6 +140,13 @@ def record_for(check, replayed, *, finding=None, legacy=False):
         summary = " ".join(filter(None, [*found, ", ".join(statuses)])) or "No solver verdict"
         statement = f"{method} under {', '.join(conditions)} reported {summary.removesuffix('.')}."
         outcome, value = dict(name=method), dict(type="qualitative", text=summary)
+        if finding is not None:
+            # What the solvers found about the question, as the agent states it, is the claim. Their report is its
+            # evidence.
+            if finding["reading"] is not None:
+                raise ValueError("A solver check keeps no rows to read. Set the reading of its finding to null")
+            reported, statement = statement, _stated(finding)
+            value = dict(type="qualitative", text=statement)
     scope = dict(asserted=dict(conditions=list(dict.fromkeys(conditions))))
     if legacy:
         inputs = conditions
@@ -152,7 +165,7 @@ def record_for(check, replayed, *, finding=None, legacy=False):
     summary = statement
     if finding:
         limits.append("Replay checks the calculation, not the interpretation.")
-        summary = f'{method} simulation of {", ".join(result["plan"]["manifest"]["displays"])}'
+        summary = reported or f'{method} simulation of {", ".join(result["plan"]["manifest"]["displays"])}'
     evidence = dict(id=ev, kind="simulation" if simulation else "derivation", summary=summary,
                     source_ids=[src], independent=False, limitations=limits,
                     premise_claim_ids=(finding or {}).get("premise_claim_ids", []))

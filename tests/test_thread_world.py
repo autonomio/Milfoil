@@ -23,16 +23,32 @@ from test_research_turn import batch, prepare
 
 
 def tank(rate):
+    """A run of the tank at one inflow, with the bound its chosen solver checks at that inflow."""
+    bound = dict(id="tank-limit", statement=f"The final volume is at most 19 L at an inflow of {rate} L/s.",
+                 units=dict(inflow="L/s", volume="L"), parameters=dict(interval=dict(
+                     box=dict(inflow=[str(rate)] * 2), expression=["+", 12, ["*", 4, ["-", "inflow", 2]]], target=[0, 19])),
+                 stages=[dict(solvers=["interval"])])
     return batch(dict(version="milfoil/experiment/v1", model="balance", kind="simulation",
                       question="Final volume?", fixed=dict(initial=12, outflow=2, duration=4, capacity=30),
-                      controls=dict(inflow=[rate]), displays=["volume"], targets=dict(volume=dict(max=19))))
+                      controls=dict(inflow=[rate]), displays=["volume"], targets=dict(volume=dict(max=19)),
+                      claims=[bound]))
 
 
-DESIGN = dict(lenses=["balance"], solvers=[], rubric="At most 19 L")
+DESIGN = dict(lenses=["balance"], solvers=["interval"], rubric="At most 19 L")
+
+
+def concluded(rate=3):
+    """The answer to a run of the tank: the volume it ends at, and whether Interval finds that within the limit."""
+    reply = answer(discussion=False)
+    volume = 12 + 4 * (rate - 2)
+    reply["answer"]["findings"] = [dict(check=0, reading=dict(row=0, case="baseline", display="volume"), statement=(
+        f"At an inflow of {rate} L/s the tank ends at {volume} L, and Interval finds that "
+        f"{'within' if volume <= 19 else 'over'} the 19 L limit"))]
+    return reply
 
 
 def finish(desk, *supersedes):
-    reply = answer(discussion=False)
+    reply = concluded(desk.book["turns"][-1]["checks"][0]["request"]["document"]["controls"]["inflow"][0])
     reply["answer"].update(supersedes=list(supersedes), context="Use the ideal tank.")
     send(desk, "respond", reply=reply)
 
@@ -147,11 +163,16 @@ class ThreadWorldTests(unittest.TestCase):
     def test_findings_select_the_winner_and_endpoint_instead_of_the_first_display(self):
         self.assertIn("findings", _Completion.model_json_schema()["$defs"]["_Canvas"]["required"])
         desk = self.desk
-        send(desk, "turn", text="Who wins?", design=dict(lenses=["voting"], solvers=[], rubric="Borda"))
+        send(desk, "turn", text="Who wins?", design=dict(lenses=["voting"], solvers=["interval"], rubric="Borda"))
+        # B scores one point on each ABC ballot and two on each BCA ballot, beside two CBA ballots.
+        score = dict(id="borda-b", statement="B scores 11 to 12 Borda points with three or four ABC ballots.",
+                     units=dict(abc="ballots", borda_b="points"), parameters=dict(interval=dict(
+                         box=dict(abc=[3, 4]), expression=["+", "abc", 8], target=[11, 12])),
+                     stages=[dict(solvers=["interval"])])
         send(desk, "respond", reply=batch(dict(version="milfoil/experiment/v1", model="voting",
              kind="simulation", question="Borda winner after the correction?",
              fixed=dict(acb=0, bac=0, bca=3, cab=0, cba=2), controls=dict(abc=[3, 4]),
-             displays=["borda_a", "borda_b", "borda_c"])))
+             displays=["borda_a", "borda_b", "borda_c"], claims=[score])))
         reply = answer(discussion=False)
         reading = dict(row=1, case="baseline", display="borda_b")
         finding = dict(check=0, statement="With four ABC ballots, B wins the Borda vote.", reading=reading)
@@ -270,7 +291,9 @@ class ThreadWorldTests(unittest.TestCase):
         desk = self.desk
         send(desk, "turn", text="Measure", design=DESIGN)
         send(desk, "respond", reply=tank(3.0))
-        finish(desk)
+        # A run as a turn saved before an answer said what each chosen solver found records it, with no interpretation.
+        with patch("milfoil.inquiry._found"):
+            desk.update(dict(action="respond", revision=desk.revision, reply=answer(discussion=False)))
         state = continuation(desk.book)["research_state"]
         claim, = state["claims"]
         # Built from this receipt by canary.claim_envelopes.build at ea94705.
@@ -338,7 +361,7 @@ class ThreadWorldTests(unittest.TestCase):
 
     def test_chat_outputs_only_fresh_claims_in_the_same_envelope(self):
         self.enterContext(patch("pathlib.Path.home", return_value=self.home))
-        turns = [prepare(DESIGN), tank(3.0), answer(discussion=False), answer()]
+        turns = [prepare(DESIGN), tank(3.0), concluded(), answer()]
         self.enterContext(patch("milfoil.chat.codex_turn", side_effect=[Reply.model_validate(t) for t in turns]))
 
         def call(*args):

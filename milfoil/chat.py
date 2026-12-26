@@ -8,7 +8,7 @@ import sqlite3
 import sys
 
 from .claim_store import read_saved
-from .inquiry import Inquiry, codex_turn
+from .inquiry import Inquiry, _open_pause, codex_turn
 from .manifest import digest
 from .project_world import ProjectWorld, turn_runs
 from .resolvent import contribution
@@ -44,6 +44,9 @@ def main(argv=None):
     actions.add_argument("--progress", action="store_true", help="Read this thread's latest worker observation")
     actions.add_argument("--contribution", action="store_true", help="Export a Resolvent 1.5 candidate")
     actions.add_argument("--retry", action="store_true", help="Resume an interrupted turn")
+    actions.add_argument("--resume", action="store_true",
+                         help="Take what a paused turn offers, once the person chooses it: the solver in place of the "
+                              "one it paused, or the answer without that one where it offers none")
     actions.add_argument("--find", metavar="WORDS", help="Find earlier claims by keyword, or list with an empty query")
     actions.add_argument("--expand", metavar="ID", help="Follow earlier claim links")
     actions.add_argument("--inspect", metavar="ID", help="Page through a claim, evidence and saved calculation")
@@ -91,13 +94,25 @@ def main(argv=None):
             if project and (name := project.other(completed(desk.book))):
                 parser.error(f"This thread builds on {name}, but the file is from {project.source['repository']}. "
                              "Use another --thread for that project")
+            paused = _open_pause(desk.book)
             if args.retry:
                 event = dict(action="retry")
+            elif args.resume:
+                if not paused:
+                    parser.error("No paused turn waits for an answer")
+                event = dict(action="resume")
             elif desk.book["phase"] == "interrupted":
                 parser.error("An unfinished turn exists. Resume with milfoil chat --retry")
             else:
                 event = dict(action="turn", text=sys.stdin.read())
             desk.update(dict(revision=desk.revision, **event))
+            if paused := _open_pause(desk.book):
+                # The researcher decides: the offered solver in its place, the answer without one where it offers
+                # none, or a reply in words on stdin.
+                print(json.dumps(dict(paused=paused), ensure_ascii=False))
+                parser.exit(2, "Milfoil paused this turn. Ask the person which they want; never resume on your own. "
+                               "If they take the offered solver, or answer without the paused one where it offers none, "
+                               "run milfoil chat --resume, else send their reply in words on stdin.\n")
             if desk.book["phase"] != "ready":
                 parser.exit(1, f'Milfoil turn interrupted. {desk.book["error"]}\n')
             turn = desk.book["turns"][-1]

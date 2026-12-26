@@ -17,7 +17,9 @@ class EventLog:
         last = db.execute("SELECT body FROM events ORDER BY seq DESC LIMIT 1").fetchone()
         if last and recover:
             event = json.loads(last[0])
-            if "attempt" in event and event["status"] not in ("ready", "interrupted", "cancelled", "service_interrupted"):
+            # A paused attempt ended: its turn waits for the researcher.
+            if "attempt" in event and event["status"] not in ("ready", "paused", "interrupted", "cancelled",
+                                                              "service_interrupted"):
                 self.write(event | dict(status="service_interrupted"))
 
     def write(self, entry):

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from milfoil.hosted import HOST, PortalServer
 from milfoil.inquiry import Reply
 from milfoil.workbench import API, INQUIRY, SHARES
-from test_inquiry import DESIGN, answer, automatic, checks, prepare, wait_for_answer, without_lenses
+from test_inquiry import DESIGN, answer, automatic, checks, prepare, tank, wait_for_answer, without_lenses
 from milfoil.portable import replay, unpack
 
 SETTINGS = API + "/settings"
@@ -92,7 +92,7 @@ class HostedTests(unittest.TestCase):
 
     def test_hosted_research_compiles_and_replays_before_reporting(self):
         self.providers.turn.side_effect = [Reply.model_validate(r) for r in
-                                           (prepare(DESIGN), checks(), automatic(discussion=False))]
+                                           (prepare(DESIGN), checks(), tank())]
         revision = self.call(INQUIRY)["revision"]
         self.call(INQUIRY, dict(action="turn", revision=revision, text="Can the tank exceed 19 L?"))
         book = wait_for_answer(self.server.users["123"].inquiry)

@@ -8,7 +8,11 @@ from milfoil.portable import pack, unpack
 from milfoil.workbench import experiments, inquiry_view
 from test_inquiry import Inquiry, answer, send, without_lenses
 
-DESIGN = dict(lenses=["oscillation"], solvers=[], rubric="Keep the swing small")
+DESIGN = dict(lenses=["oscillation"], solvers=["sympy"], rubric="Keep the swing small")
+# The chosen solver reads one small model of the swing at resonance beside the sweep.
+SWING = dict(quantities=dict(force=dict(low=0.9, high=1.1, unit="N"), damping=dict(low=0.25, high=0.3, unit="N s/m"),
+                             drive=dict(low=0.9, high=1.1, unit="rad/s")),
+             result="peak_swing", unit="m", formula="force / (damping * drive)", claim=["<", 5])
 FIGURE = dict(kind="plot", title="How far the mass swings", check=0, display="amplitude_m")
 SOFT, STIFF = "1.5 N/m", "2 N/m"
 
@@ -18,7 +22,10 @@ def answered():
     request = dict(version="milfoil/v1", operation="experiment", action="run", document=experiments()["Resonance sweep"])
     desk = Inquiry()
     send(desk, "turn", text="Which spring is it?", design=DESIGN)
-    send(desk, "respond", reply=dict(checks=[dict(purpose="Drive the mass", request_json=json.dumps(request))], answer=None))
+    model = dict(version="milfoil/v1", operation="evaluate",
+                 claims=[dict(id="answer", parameters=dict(model=SWING), stages=[dict(solvers=["sympy"])])])
+    send(desk, "respond", reply=dict(checks=[dict(purpose="Drive the mass", request_json=json.dumps(request)),
+                                             dict(purpose="How far can it swing?", request_json=json.dumps(model))], answer=None))
     return desk, send(desk, "respond", reply=answer(FIGURE, discussion=False))
 
 

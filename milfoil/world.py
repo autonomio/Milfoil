@@ -25,19 +25,22 @@ def _claim(check):
 
 
 def _entries(turn, *, admit=False):
-    """A new answer gives one finding per study. A saved turn is read as stored, as older turns without findings are."""
+    """A new answer gives one finding per study, and may give one per solver check. A saved turn is read as stored, as
+    older turns without findings are."""
     checks = turn["checks"]
     # Older turns predate finding selection. Keep their projections byte-stable.
     findings = turn["answer"].get("findings")
     selected = {}
     if findings is not None:
-        experiments = {i for i, c in enumerate(checks)
-                       if c["response"]["ok"] and c["request"]["operation"] == "experiment"}
+        claims = {i for i, c in enumerate(checks) if _claim(c)}
+        experiments = {i for i in claims if checks[i]["request"]["operation"] == "experiment"}
         selected = {f["check"]: f for f in findings}
-        if admit and (len(selected) != len(findings) or selected.keys() != experiments):
-            raise ValueError(f"Give exactly one finding per experiment check: {sorted(experiments)}")
+        # An evaluation may have one too: what its solvers found about the question.
+        if admit and (len(selected) != len(findings) or not experiments <= selected.keys() <= claims):
+            raise ValueError(f"Give exactly one finding per experiment check: {sorted(experiments)}, and at most one "
+                             f"per evaluate check: {sorted(claims - experiments)}")
         # A study saved without its finding states its own result.
-        selected = {i: f for i, f in selected.items() if i in experiments}
+        selected = {i: f for i, f in selected.items() if i in claims}
     for i, check in enumerate(checks):
         if _claim(check):
             yield check, selected.get(i)
