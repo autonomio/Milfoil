@@ -428,7 +428,9 @@ def _cancelled(sp, e):
     for multiplying out takes as long as the cancel: of the 151 models' cancels, the shape said at most 384."""
     if sp.count_ops(e) > OPERATIONS:
         return None
-    plain, back = opaque(sp, e)
+    # A log of a power by a quantity is written out first, as SymPy's cancel would write it, so that what it leaves
+    # cancels: log((1 + r/12)**(12*t)) - 12*t*log(1 + r/12) is 0.
+    plain, back = opaque(sp, sp.expand_log(e))
     top, bottom = sp.fraction(sp.together(plain))
     most = _most(top) + _most(bottom)
     if most > CANCEL:
