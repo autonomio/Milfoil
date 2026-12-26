@@ -107,7 +107,7 @@ def read(address):
                     error=str(error) if isinstance(error, ValueError) else "The library could not be read.")
 
 
-_TOKEN = re.compile(r"(?:(?<![^\W_])-\s*(?=\d))?[^\W_]+(?:(?<=\d)[.,](?=\d)[^\W_]+)*|[<>=≤≥≠≈±]")
+_TOKEN = re.compile(r"(?:(?<![^\W_])-[\s-]*(?=\d))?[^\W_]+(?:(?<=\d)[.,](?=\d)[^\W_]+)*|[<>=≤≥≠≈±]")
 
 
 def _pieces(text):
@@ -118,7 +118,10 @@ def _pieces(text):
         # Half of a hyphenated word is not a word of its own: no "linear" out of "non-linear", no "error" out of "error-free".
         if not re.search(r"[^\W_]-\s*$", text[max(0, token.start() - 8):token.start()]):
             starts.add(len(run))
-        run += re.sub(r"\s", "", token[0])
+        piece = re.sub(r"\s", "", token[0])
+        # "- -1" is not "-1": every sign counts, but a quote may start at any of them.
+        starts.update(len(run) + i for i in range(1, len(piece) - len(piece.lstrip("-"))))
+        run += piece
         if not re.match(r"-\s*[^\W_]", text[token.end():token.end() + 8]):
             ends.add(len(run))
     return run, starts, ends

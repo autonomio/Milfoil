@@ -95,6 +95,14 @@ class LibraryTests(unittest.TestCase):
             with self.subTest(new=new), self.assertRaises(ValueError):
                 library.check(answer(f'"{said.replace(old, new)}" [percolation:2]'), sources)
 
+    def test_every_sign_counts_and_a_quote_may_start_at_one(self):
+        passage = "the residual y - -0.4 is small in all of the runs"
+        self.assertTrue(library.said(passage, "the residual y - -0.4 is small"))
+        self.assertTrue(library.said(passage, "-0.4 is small in all"))
+        for quote in ("the residual y -0.4 is small", "the residual y 0.4 is small", "0.4 is small in all"):
+            with self.subTest(quote=quote):
+                self.assertFalse(library.said(passage, quote))
+
     def test_the_model_gets_the_library_instead_of_web_search(self):
         text = library.instructions(INSTRUCTIONS)
         self.assertNotIn("live web search", text)
