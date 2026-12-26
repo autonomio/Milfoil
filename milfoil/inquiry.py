@@ -185,11 +185,12 @@ class Paused(Pause):
     """A pause as its turn keeps it: what Milfoil saw of the attempt, the saved check it ran in if it ran, what the
     attempt came to and how the researcher answered. attempt: counterexample or inconclusive where the solver read its
     claim, unavailable where it is not installed on the desk, error where Milfoil itself failed on two different claims
-    it read, and none where the desk cannot run it. accepted: the alternative runs in the solver's place, or with none
-    the turn answers without it. reply: their own words instead."""
+    it read, refused where it is an alternative the researcher took and every request written for it was refused, and
+    none where the desk cannot run it. accepted: the alternative runs in the solver's place, or with none the turn
+    answers without it. reply: their own words instead."""
     seen: str = Field(max_length=600)
     check: int | None = Field(default=None, ge=0)
-    attempt: Literal["counterexample", "inconclusive", "unavailable", "error"] | None = None
+    attempt: Literal["counterexample", "inconclusive", "unavailable", "error", "refused"] | None = None
     accepted: bool = False
     reply: str = Field(default="", max_length=16000)
 
@@ -997,8 +998,10 @@ def _design(turn):
 
 def _excused(turn):
     """The solvers the researcher gave up on this turn: for the alternative their pause offered, or to answer without
-    one this desk cannot run where it offered none."""
-    return {pause["solver"] for pause in turn.get("pauses", ()) if pause.get("accepted")}
+    one this desk cannot run where it offered none. An alternative they took that could not be bound is given up on
+    by a reply in words too: they say how to go on without it, as the agent's own requests for it were all refused."""
+    return {pause["solver"] for pause in turn.get("pauses", ())
+            if pause.get("accepted") or pause.get("attempt") == "refused" and pause.get("reply")}
 
 
 def _open_pause(book):
@@ -2610,6 +2613,52 @@ class Inquiry:
             ticket.general(item.topic, private, item.lens)
         return [ticket.file(item.lens, faults[item.lens], item.topic.strip()) for item in items]
 
+    def _unbound(self, reply, problem):
+        """After the last try of a batch, an alternative the researcher took that has not worked on this turn, where that
+        batch sent it a request, pauses again: every request written for it was refused, the last of them with this
+        problem. That refusal is its attempt. It is never dropped by itself, so the researcher takes another solver in
+        its place, answers without it in words, or stops here."""
+        *earlier, turn = self.book["turns"]
+        if not getattr(reply, "checks", None) or turn.get("answer") or _open_pause(self.book | dict(phase="waiting")):
+            return False
+        sent = set()
+        for check in reply.checks:
+            try:
+                claims = _claims(json.loads(check.request_json))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+            for claim in claims if isinstance(claims, list) else ():
+                for stage in claim.get("stages") or () if isinstance(claim, dict) else ():
+                    if isinstance(stage, dict) and isinstance(stage.get("solvers"), list):
+                        sent.update(name for name in stage["solvers"] if isinstance(name, str))
+        worked = {row["solver"] for saved in turn["checks"] for row in evidence_rows(saved["response"]["result"])
+                  if row["status"] in _WORKED}
+        excused = _excused(turn)
+        taken = [pause["alternative"] for pause in turn.get("pauses", ()) if pause.get("accepted") and pause["alternative"]]
+        name = next((name for name in taken if name in sent and name not in excused and name not in worked), None)
+        if name is None:
+            return False
+        # What is left to take its place: one that reads the same model, else one with its kind of answer, else any.
+        offered = _offered(_design(turn)["solvers"])
+        alike = [other for other in offered if other in GENERAL] if name in GENERAL else [
+            other for other in offered if CARDS[other].kind == CARDS[name].kind]
+        alternative = (alike or offered or [None])[0]
+        library = CARDS[name].library
+        left = (f"take {CARDS[alternative].library} in its place, " if alternative else "") + "answer without it, or stop"
+        entry = Paused(solver=name, alternative=alternative, check=None, attempt="refused",
+                       tried=_cut(f"The agent wrote {library} a request for this question three times, and Milfoil "
+                                  "refused each one."),
+                       why=_cut(f"{library} could not be bound to this question: no request written for it could be read. "
+                                f"The researcher can {left}."),
+                       seen=_said(name, f"could not be bound: every request was refused, the last with: {problem}"))
+        turn = turn | dict(pauses=[*turn.get("pauses", []), entry.model_dump()])
+        with self.lock:
+            self._commit(self.book | dict(turns=[*earlier, turn], phase="waiting"), self.layout)
+            if self.activity:
+                self.activity.report("paused", solver=name, alternative=alternative, refused=True)
+                self.activity = None
+        return True
+
     def _last_try(self, reply, retries):
         """Before the last try of a turn whose checks are all in, a batch that cannot be mended can give way to an answer
         from the checks already saved. That answer meets every rule any answer meets."""
@@ -2668,6 +2717,8 @@ class Inquiry:
                         activity.report("reply_rejected", error=type(error).__name__, retry=retries <= 2,
                                         message=problem[:_SAID], **({"unchanged": True} if unchanged else {}))
                     if retries > 2:
+                        if self._unbound(reply, problem):
+                            return
                         raise
                     rejected = sent
                     # A reply with six readings may have a fault in each. One message names them all.
