@@ -28,7 +28,7 @@ import tempfile
 import time
 
 from ..solver_evidence import Claim, Evidence
-from . import Card
+from . import Card, Hollow
 
 
 ENGINE = "biodivine_aeon"
@@ -87,7 +87,7 @@ GUIDE = """AEON: why does it keep happening?
 - Always brings back: the loops that keep it going, and the one lasting change that ends it from anywhere, in how many of
   the ways. Where no one change works in every way, it says so, and names the best two together where they do better.
 - Going through the motions: drawing only the loop the person already named. Writing rules nobody stated, so that only
-  one way is left.
+  one way is left. Arrows without a loop for a question about a loop or feedback, which Milfoil sends back.
 - How to draw: each thing is a state that is on or off, named for its on side (shut_down, not mood; dry_spell, not
   no_rain). Give a rule only when someone said how the arrows into a thing combine; leave it out and every way is tried.
   When the story says one push alone is enough to start or stop a thing ("with the heating on, the damp never comes
@@ -1271,6 +1271,28 @@ def run(claim: Claim) -> Evidence:
     return Evidence("aeon", claim.id, KIND, status, details, limitations(drawing) + tested + cut, witness)
 
 
+# Words that say a question is about something that feeds back on itself.
+_LOOPED = re.compile(r"\b(loops?|looping|feedbacks?|feeds? back|cycles?|cyclic|circular|vicious circle|virtuous circle"
+                     r"|self-sustaining|self-reinforcing)\b", re.IGNORECASE)
+
+
+def hollow(claim, asked):
+    """Arrows without a loop, sent for a question about a loop or feedback, by its words or the claim's own. AEON then
+    says only that nothing keeps itself going, which the drawing settled before it ran."""
+    statement = claim.get("statement") if isinstance(claim.get("statement"), str) else ""
+    if not _LOOPED.search(f"{asked.question} {statement}"):
+        return None
+    try:
+        drawing = binding((claim.get("parameters") or {}).get("aeon"))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None  # It says itself what is wrong with it.
+    if loops(drawing)[0]:
+        return None
+    return Hollow("The question is about a loop, but these AEON arrows have none, so AEON can only say that nothing keeps "
+                  "itself going, which the drawing settles before it runs. Draw the loop the question names, with ? after "
+                  "an arrow nobody is sure of, and ask what keeps it going and what one lasting change ends it.")
+
+
 CARD = Card(
     name="aeon", kind=KIND, order=90, library="AEON", asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=BINDING,
-    guide=GUIDE, hosted=False, packages=(ENGINE,))
+    guide=GUIDE, hosted=False, packages=(ENGINE,), hollow=hollow)

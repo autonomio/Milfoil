@@ -108,6 +108,13 @@ def model(*solvers, data=()):
                 stages=[dict(solvers=list(solvers))])
 
 
+def played(*solvers):
+    """The one model every general solver reads where SimPy is among them. SimPy plays out steps, so it is a clinic's
+    wait, with the steps beside it."""
+    return dict(id="answer", parameters=dict(model=CLINIC, fuller=dict(simpy=dict(steps=CLINIC_STEPS))),
+                stages=[dict(solvers=list(solvers))])
+
+
 def pause(**change):
     return dict(checks=[], answer=None, pause=TRIED | change)
 
@@ -235,7 +242,7 @@ class ResearchTests(unittest.TestCase):
             unpack(forged)
 
     def test_a_selected_general_solver_runs_whenever_a_turn_calculates(self):
-        desk = self.desk(dict(lenses=["balance"], solvers=["z3", "simpy"], rubric="At most 19 L"))
+        desk = self.desk(dict(lenses=["balance"], solvers=["z3", "scipy"], rubric="At most 19 L"))
         context = context_for(desk.book)
         # Code does not run here, but input in a selected card's own plain shape is parsed and never evaluated, so its format comes.
         plain = {name: CARDS[name].code.plain.format for name in desk.book["design"]["solvers"] if CARDS[name].code and CARDS[name].code.plain}
@@ -246,19 +253,19 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(sorted(context["bindings"].get("guides", {})), guided)
         self.assertNotIn("interval", context["solvers"])
         tank = experiments()["Tank capacity"] | dict(claims=[])
-        excuse = [dict(item=name, reason="It does not fit.") for name in ("z3", "simpy")]
-        late = [dict(solvers=["z3"]), dict(solvers=["simpy"], requires_support=["z3"])]
+        excuse = [dict(item=name, reason="It does not fit.") for name in ("z3", "scipy")]
+        late = [dict(solvers=["z3"]), dict(solvers=["scipy"], requires_support=["z3"])]
         with patch("milfoil.agent.run") as engine:
-            for proposal in (batch(tank), shared(tank, ["simpy"]), shared(tank, ["z3"], ["simpy"]), shared(tank, late)):
+            for proposal in (batch(tank), shared(tank, ["scipy"]), shared(tank, ["z3"], ["scipy"]), shared(tank, late)):
                 with self.assertRaisesRegex(ValueError, "one evaluate claim with parameters.model"):
                     send(desk, "respond", reply=proposal)
-            for proposal in (batch(tank, limits=excuse), shared(tank, ["simpy"], limits=excuse[:1])):
+            for proposal in (batch(tank, limits=excuse), shared(tank, ["scipy"], limits=excuse[:1])):
                 with self.assertRaisesRegex(ValueError, "never excuse a chosen solver"):
                     send(desk, "respond", reply=proposal)
             with self.assertRaisesRegex(ValueError, "requested solvers"):
-                send(desk, "respond", reply=shared(tank, ["z3", "simpy", "pymc"]))
+                send(desk, "respond", reply=shared(tank, ["z3", "scipy", "pymc"]))
             engine.assert_not_called()
-        send(desk, "respond", reply=shared(tank, ["z3", "simpy"]))
+        send(desk, "respond", reply=shared(tank, ["z3", "scipy"]))
         # The solver's own tests check its digits. Here it is enough that its finding reached the turn.
         self.assertIn("The nearest case where it fails is inflow ", context_for(desk.book)["checks"][1]["result_excerpt"])
         send(desk, "respond", reply=answer(PLOT, discussion=False))
@@ -487,7 +494,7 @@ class SolversAlwaysWork(unittest.TestCase):
     def test_a_solver_this_desk_cannot_run_pauses_when_every_one_it_runs_is_chosen(self):
         runs = [name for name, card in CARDS.items() if card.offered and card.hosted]
         desk = self.desk(dict(lenses=["balance"], solvers=[*runs, "clingo"], rubric=RISE))
-        everything = run(CAFFEINE, evaluate(model(*(name for name in runs if name in GENERAL))), evaluate(THROUGH),
+        everything = run(CAFFEINE, evaluate(played(*(name for name in runs if name in GENERAL))), evaluate(THROUGH),
                          evaluate(BLOOD))
         # No solver is left to take its place, and still the turn does not answer without it.
         with self.assertRaisesRegex(ValueError, "This desk cannot run clingo.*alternative null"):
@@ -520,7 +527,7 @@ class SolversAlwaysWork(unittest.TestCase):
     def test_a_solver_not_installed_here_pauses_when_every_one_it_runs_is_chosen(self):
         runs = [name for name, card in CARDS.items() if card.offered and card.hosted]
         desk = self.desk(dict(lenses=["balance"], solvers=runs, rubric=RISE))
-        everything = run(CAFFEINE, evaluate(model(*(name for name in runs if name in GENERAL))), evaluate(THROUGH),
+        everything = run(CAFFEINE, evaluate(played(*(name for name in runs if name in GENERAL))), evaluate(THROUGH),
                          evaluate(BLOOD))
         found = said(1, CUP_SAID + " Z3, SciPy and SimPy find it above 0 across the ranges, and PyMC could not decide on "
                                    "them alone.")
@@ -745,7 +752,7 @@ class SolversAlwaysWork(unittest.TestCase):
             entry, = send(desk, "respond", reply=pause(alternative=None))["thread"]["turns"][0]["pauses"]
             self.assertEqual((entry["attempt"], entry["alternative"]), ("error", None))
             send(desk, "resume")
-            send(desk, "respond", reply=run(CAFFEINE, evaluate(model(*(name for name in runs if name in GENERAL))),
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(played(*(name for name in runs if name in GENERAL))),
                                             evaluate(THROUGH)))
             found = said(1, CUP_SAID + " Z3, SciPy and SimPy find it above 0 across the ranges, and PyMC could not "
                                        "decide on them alone.")
@@ -924,3 +931,143 @@ class SolversAlwaysWork(unittest.TestCase):
         self.assertIn("Ask the person; never resume on your own", " ".join(INSTRUCTIONS.split()))
         skill = Path(__file__).parents[1] / "formalgen" / "skills" / "milfoil" / "SKILL.md"
         self.assertIn("never resume on your own", skill.read_text())
+
+
+# A question about a loop, and what one turn sent for it: arrows of one step with no loop, the loop itself, and the effect
+# of B on A with every chance an even split and a common cause the question never names.
+LOOP_QUESTION = "Does gene A's activation require gene B in a three-gene feedback loop?"
+
+
+def _arrow(text, source="Assumed for the illustrative loop."):
+    return dict(arrow=text, basis="usual", source=source)
+
+
+ONE_STEP = dict(id="first_activation", statement="the signal for activation of gene a keeps going", parameters=dict(aeon=dict(
+    arrows=[_arrow("b_now -> a_next"), _arrow("c_now -> a_next")],
+    calm=dict(called="absence of an activation signal", when=dict(a_next=False)),
+    outside=dict(b_now=dict(basis="told", source="The question asks about holding B inactive.", **{"is": False}), c_now="open"),
+    trouble=dict(called="the signal for activation of gene a", when=dict(a_next=True)))), stages=[dict(solvers=["aeon"])])
+LOOP = dict(id="lasting_activity", statement="activity of gene a keeps going", parameters=dict(aeon=dict(
+    arrows=[_arrow("gene_a -> gene_b"), _arrow("gene_b -> gene_c"), _arrow("gene_c -> gene_a"), _arrow("gene_b -> gene_a")],
+    calm=dict(called="inactivity of gene a", when=dict(gene_a=False)),
+    trouble=dict(called="activity of gene a", when=dict(gene_a=True)))), stages=[dict(solvers=["aeon"])])
+
+
+def two(chance):
+    """A row of chances for a thing with two states, active at chance: a number, or a range that leaves the rest of
+    its best to inactive."""
+    best = chance.get("best", (chance["low"] + chance["high"]) / 2) if isinstance(chance, dict) else chance
+    return dict(active=chance, inactive=1 - best)
+
+
+def effect_of_b(*rows, hidden=None, label="unmeasured common regulatory influence"):
+    """What pyAgrum was asked of B and A, with the chances of b_now, c_now and a_next for each of its four causes."""
+    rows = rows or [dict(low=1e-6, high=0.999999, best=0.5)] * 6
+    given = [{}, {}, *({"b_now": b, "c_now": c} for b in ("inactive", "active") for c in ("inactive", "active"))]
+    binding = dict(things={name: ["inactive", "active"] for name in ("a_next", "b_now", "c_now")},
+                   arrows=["b_now -> a_next", "c_now -> a_next"],
+                   chances=[dict(of=of, chances=two(chance), **(dict(given=cause) if cause else {}))
+                            for of, cause, chance in zip(("b_now", "c_now", *["a_next"] * 4), given, rows)],
+                   effect={"of": "b_now", "doing": "active", "instead": "inactive", "on": "a_next", "outcome": "active",
+                           "claim": [">", 0]},
+                   labels=dict(b_now="current activity of B", a_next="activation of A at the next update"))
+    if hidden:
+        binding["hidden"] = {"background": hidden}
+        binding["labels"]["background"] = label
+    return dict(id="activation_effect", statement="Activating B raises the chance that A becomes active next.",
+                parameters=dict(pyagrum=binding), stages=[dict(solvers=["pyagrum"])])
+
+
+# Chances of the kind a source or what is usual gives: B and C often on, and A switched on far more often with B.
+SOURCED = (0.6, 0.5, 0.05, 0.3, 0.6, 0.9)
+# A clinic's morning: patients come every 5 minutes and three nurses each spend about 12 minutes with one.
+CLINIC = dict(quantities=dict(minutes_between=dict(low=4, high=6, unit="min"), care_minutes=dict(low=10, high=14, unit="min")),
+              result="average_wait", unit="min", formula="care_minutes ** 4 / (3 * minutes_between) ** 3",
+              claim=["<", 30])
+CLINIC_STEPS = dict(unit="min", run="shift", come=dict(who="patients", every="minutes_between", until=480),
+                    steps=[dict(name="nursing", takes="care_minutes", places=3)], measure={"of": "wait", "take": "average"})
+
+
+class HollowBindings(unittest.TestCase):
+    """A binding that passes its solver's rules and settles nothing about the question is sent back, saying what to
+    change. Each shape here came from a real turn."""
+
+    def desk(self, question, solvers):
+        desk = Inquiry()
+        self.enterContext(closing(desk.db))
+        self.enterContext(patch.object(import_module("formalgen.milfoil"), "LOCAL", True))
+        send(desk, "turn", text=question, design=dict(lenses=["balance"], solvers=solvers, rubric=RISE))
+        return desk
+
+    def refused(self, desk, claims, message):
+        with (patch("milfoil.agent.run", side_effect=AssertionError("Milfoil ran a binding that settles nothing")),
+              self.assertRaisesRegex(ValueError, message)):
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(*claims)))
+
+    def test_simpy_counts_only_where_it_plays_out_steps(self):
+        desk = self.desk("Will a clinic with 3 nurses keep waits under 30 minutes?", ["simpy"])
+        drawn = dict(id="answer", parameters=dict(model=CLINIC), stages=[dict(solvers=["simpy"])])
+        self.refused(desk, [drawn], r"SimPy plays out steps.*choose SymPy or SciPy")
+        played = drawn | dict(parameters=dict(model=CLINIC, fuller=dict(simpy=dict(steps=CLINIC_STEPS))))
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(played)))
+        self.assertIn("Played out one by one", context_for(desk.book)["checks"][1]["result_excerpt"])
+
+    def test_simpy_pauses_where_the_question_has_no_steps_to_play_out(self):
+        desk = self.desk(COFFEE, ["sympy", "simpy"])
+        drawn = dict(solver="simpy", tried="The rise a cup brings, as the one model the formula solvers read.",
+                     why="A cup's rise in pressure has nobody who comes, waits or is served, so nothing plays out.",
+                     alternative="scipy")
+        with self.assertRaisesRegex(ValueError, "Before pausing simpy"):
+            send(desk, "respond", reply=dict(checks=[], answer=None, pause=drawn))
+        self.refused(desk, [model("sympy", "simpy")], "Where the question has no steps to play out, pause SimPy")
+        entry, = send(desk, "respond", reply=dict(checks=[], answer=None, pause=drawn))["thread"]["turns"][0]["pauses"]
+        self.assertEqual((entry["attempt"], entry["check"], entry["seen"]),
+                         ("inconclusive", None, "SimPy found no steps to play out in the claim it was sent: "
+                                                "Systolic change is above 0 mmHg"))
+
+    def test_a_loop_question_puts_a_loop_to_aeon(self):
+        desk = self.desk(LOOP_QUESTION, ["aeon"])
+        self.refused(desk, [ONE_STEP], "The question is about a loop, but these AEON arrows have none")
+        # The claim's own words say so too, where the question was asked in others.
+        other = self.desk("Does gene A need gene B?", ["aeon"])
+        self.refused(other, [ONE_STEP | dict(statement="the feedback keeps gene a on")], "about a loop")
+        # Arrows without a loop answer a question that names none.
+        send(other, "respond", reply=run(CAFFEINE, evaluate(ONE_STEP)))
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(LOOP)))
+        self.assertIn("loop", context_for(desk.book)["checks"][1]["result_excerpt"])
+
+    def test_pyagrum_refuses_an_effect_from_even_splits_alone(self):
+        desk = self.desk(LOOP_QUESTION, ["pyagrum"])
+        self.refused(desk, [effect_of_b(hidden=["b_now", "a_next"])], "Every chance in this pyAgrum binding is an even split")
+        self.refused(desk, [effect_of_b(*[0.5] * 6)], "even split")
+        # A range that leans one way, with nothing counted, is a sourced guess and is taken.
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(effect_of_b(*SOURCED[:5], dict(low=0.8, high=0.95)))))
+        self.assertEqual(len(desk.book["turns"][0]["checks"]), 2)
+
+    def test_pyagrum_refuses_a_common_cause_nobody_named(self):
+        desk = self.desk(LOOP_QUESTION, ["pyagrum"])
+        self.refused(desk, [effect_of_b(*SOURCED, hidden=["b_now", "a_next"])],
+                     "hidden cause unmeasured common regulatory influence is named neither in the question")
+        # Beside the same drawing without it, the reader sees what it changes.
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(effect_of_b(*SOURCED, hidden=["b_now", "a_next"]),
+                                                           effect_of_b(*SOURCED) | dict(id="without_it"))))
+        # A cause the question names, or one given a strength, and sourced chances alone, are all taken.
+        named = self.desk(LOOP_QUESTION + " A shared regulatory signal may drive both.", ["pyagrum"])
+        send(named, "respond", reply=run(CAFFEINE, evaluate(effect_of_b(*SOURCED, hidden=["b_now", "a_next"]))))
+        for claim in (effect_of_b(*SOURCED, hidden=dict(affects=["b_now", "a_next"], strength=dict(common=2, changes=2))),
+                      effect_of_b(*SOURCED)):
+            fresh = self.desk(LOOP_QUESTION, ["pyagrum"])
+            send(fresh, "respond", reply=run(CAFFEINE, evaluate(claim)))
+            self.assertEqual(len(fresh.book["turns"][0]["checks"]), 2)
+
+    def test_the_agent_is_told_to_bind_solvers_to_what_settles_the_question(self):
+        skill = (Path(__file__).parents[1] / "formalgen" / "skills" / "milfoil" / "SKILL.md").read_text()
+        desk = (Path(__file__).parents[1] / "docs" / "workbench.md").read_text()
+        for told in (" ".join(INSTRUCTIONS.split()), skill, desk):
+            for words in ("public reference values exist", "exposure and population", "send at least one corrected claim"):
+                self.assertIn(words, told)
+        # What only one solver does well is said where that solver is chosen, and in the skill and the desk's own guide.
+        for told in (CARDS["scipy"].guide, skill, desk):
+            self.assertIn("where the choice flips and the worst plausible case", told)
+        for told in (CARDS["simpy"].guide, CARDS["aeon"].guide):
+            self.assertIn("Milfoil sends back", told)

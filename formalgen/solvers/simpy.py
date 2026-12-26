@@ -12,7 +12,7 @@ from ..fuller_model import _chance, _settled_chance
 from ..fuller_run import STEPS, Stopped, _LISTS, _MATHS, _PYTHON, _compiled, _counter, compare
 from ..small_model import DRAWS, SEED, between, coarse, label, show
 from ..solver_minimums import RUNS, _EVEN, _given, _listed, _odds, _share, _solver, _steer, _verdict
-from . import Card, Code, Plain, _simpy_steps
+from . import Card, Code, Hollow, Plain, _simpy_steps
 
 
 @_solver("simulation")
@@ -419,12 +419,29 @@ GUIDE = (
     "Go as deep as the step where bad runs part from good ones. It brings back an ordinary run, the biggest miss and how it began, and "
     "the early sign with its odds where one stands out, from 1,000 runs with the unknowns varying and up to 100 more at your best "
     "guess, each person with their own luck. Going through the motions is one step that restates the formula with nothing said "
-    "about how uneven it is, or a measure that is not what the claim is about. It says how unusual something is, never why.")
+    "about how uneven it is, or a measure that is not what the claim is about. Milfoil sends back a model with neither steps "
+    "nor code, which SimPy would only draw: where the question has nothing that plays out, pause SimPy with SymPy or SciPy as "
+    "its alternative. It says how unusual something is, never why.")
 
 
 def _reads(steps, quantities):
     """The quantities the steps use. Parsing refuses anything outside their shape, and nothing in them is evaluated."""
     return sorted(_simpy_steps.used(_simpy_steps.parse(steps, quantities)))
+
+
+def hollow(claim, asked):
+    """A model with no steps or code beside it, which SimPy only draws. A formula solver works out the formula itself, and
+    where the question has nothing that plays out, a pause may cite it."""
+    parameters = claim.get("parameters") or {}
+    fuller = parameters.get("fuller")
+    if "model" not in parameters or isinstance(fuller, dict) and isinstance(fuller.get("simpy"), dict) and fuller["simpy"]:
+        return None
+    return Hollow("SimPy plays out steps, and with none beside the model it only draws the formula, which settles nothing "
+                  "the formula does not. Send the steps beside the model, as \"fuller\":{\"simpy\":{\"steps\":{...}}} in "
+                  "the format bindings.fuller gives: who comes, how often, which steps they go through and how many serve "
+                  "at once. To work out the formula itself, choose SymPy or SciPy. Where the question has no steps to play "
+                  "out, pause SimPy with one of them as its alternative.",
+                  found="found no steps to play out in the claim it was sent")
 
 
 CARD = Card(
@@ -448,4 +465,4 @@ CARD = Card(
                 "The runs follow the steps or the code as written. They cannot show that these match real life."),
         nodes=(ast.With, ast.withitem, ast.Yield, ast.YieldFrom, ast.BitOr, ast.BitAnd, ast.Try, ast.ExceptHandler),
         catches=frozenset({"Interrupt"}), odds=("share",), remark=_idle, plain=Plain(field="steps", format=STEPS_FORMAT, reads=_reads)),
-    packages=("simpy",))
+    packages=("simpy",), hollow=hollow)

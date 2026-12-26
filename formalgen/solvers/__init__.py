@@ -58,6 +58,24 @@ class Files:
 
 
 @dataclass(frozen=True)
+class Asked:
+    """What a turn asks, for a card to tell whether a claim it was sent settles anything about it."""
+
+    question: str  # The researcher's words on this turn.
+    told: str  # Those words and the text of every source read this turn.
+    claims: tuple  # Every claim the turn has sent so far, this batch's included, as sent.
+
+
+@dataclass(frozen=True)
+class Hollow:
+    """A claim that passes its solver's rules and settles nothing about the question: what reported it would follow from
+    how the claim was built."""
+
+    says: str  # What to change, in plain words.
+    found: str = ""  # Where the question gives the solver nothing to work: what a pause cites. Empty where the claim can be mended.
+
+
+@dataclass(frozen=True)
 class Card:
     """What Milfoil knows about one solver."""
 
@@ -78,6 +96,7 @@ class Card:
     offered: bool = True  # False: saved inquiries and plans still run it, but people cannot pick it.
     files: Files | None = None  # Its binding names files, so it needs a trusted plan.
     packages: tuple = ()  # The distributions whose versions identify its results.
+    hollow: Callable | None = None  # (claim, Asked) -> Hollow where a new claim settles nothing about the question, else None.
 
 
 # A solver's own helpers, such as the code that runs in its engine's own process, sit beside its card with a name that

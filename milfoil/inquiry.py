@@ -15,6 +15,7 @@ from pydantic import Field, ValidationError
 
 from formalgen import milfoil as solving
 from formalgen.milfoil import CARDS, GENERAL
+from formalgen.solvers import Asked
 from formalgen.phenomena import FAMILIES, model, standing
 from formalgen.small_model import FORMAT, Model as SmallModel, sentence as stated
 from . import agent, execution, follow_up, looking, ticket
@@ -781,8 +782,15 @@ write that model once and send it as a check of its own, beside the experiments:
 {"model":MODEL},"stages":[{"solvers":[every selected one of these]}]}]}. bindings.model
 gives the format. After a prepared intervention or a follow_up send it too, before answering.
 Model what the researcher asked, so that the claim answers it. Take ranges
-from their words, sources read this turn or stated assumptions, and say which. Put every
+from their words, sources read this turn or stated assumptions, and say which. Where an unknown
+quantity decides the answer and public reference values exist, such as a standard section's
+properties or typical service times, look them up and bind the solver to them before sweeping
+an illustrative range. Put every
 result they or a source reported on a quantity in data. It narrows the ranges for all of these solvers.
+Data you give a solver must match the question's exposure and population, one cup where the question
+asks about one cup and adults where it asks about adults. Where it does not, say in the finding that the
+claim stays open. Where two solvers read one model, let each answer its own part, as bindings.guides says,
+never one repeating the other.
 Leave out statement, domain and units. Milfoil writes them from the model. Tell the reader in plain words what each selected solver found,
 from its details.says, including one that could not decide. Work out what the model leaves out:
 ask it as a question of its own and put it in the model. What stays outside must not be able
@@ -796,14 +804,19 @@ result then be the value itself, such as next month's sales or the days sold out
 you send plays out the luck and the solvers give the chance. The formula works out the same result and can be short, as
 long as it gets the size of the answer right. What you sent answers first and the formula stands beside it. If the
 two disagree, that counts as undecided. Find out which is wrong, correct it and send the claim again, or tell the
-reader why they differ. If it fails twice, send the model without it and say what that leaves out.
+reader why they differ. If it fails twice, send the model without it and say what that leaves out, or pause a
+solver that works only on what goes beside the model.
 <<own>> take their own binding in a manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question: find the part of it this solver decides and
-write that, never a toy that merely runs. Simulation alone is not verification.
+write that, never a toy that merely runs. Simulation alone is not verification. Milfoil sends back
+a claim whose answer would follow from how it was built, not from the question, saying what to change,
+as bindings.guides says for each solver. Where it says the question gives that solver nothing to work,
+pause it with an alternative.
 When a chosen solver fails or the engine refuses what you sent, read what it said, correct its
-input and send it again: a request it could not read is no attempt. Where Milfoil says it itself
+input and send it again: a request it could not read is no attempt. After a solver error send
+at least one corrected claim before you answer without that solver or pause it. Where Milfoil says it itself
 failed, nothing you sent is at fault: put the question to that solver another way, in a claim that
 differs. When it does not fit, put the
 question to it another way: another quantity, another claim, its own shape. One that held any claim
@@ -1330,6 +1343,25 @@ def _coverage(design, requests, limits, *, partial=False, new=False, broken=(), 
         missing.remove(limit.item)
     if missing:
         raise ValueError(f"Run {sorted(missing)} or explain each solver that cannot run in limits")
+
+
+def _hollow(turn, earlier, requests):
+    """The first claim among requests that passes its solver's rules and settles nothing about the question, as its card
+    tells: where it is, the solver, what the card found and what the claim says. Saved checks are not asked again, but a
+    card may read them."""
+    question = " ".join(filter(None, (turn["selected"], turn["input"])))
+    told = " ".join([question, *(source.get("text", "") for source in turn.get("sources", ()))])
+    asked = Asked(question=question, told=told, claims=tuple(claim for request in [*earlier, *requests]
+                                                              for claim in _claims(request)))
+    for index, request in enumerate(requests):
+        for claim in _claims(request):
+            for name in dict.fromkeys(name for stage in claim.get("stages", ()) for name in stage.get("solvers", ())):
+                card = CARDS.get(name)
+                if card and card.hollow and (found := card.hollow(claim, asked)):
+                    model = (claim.get("parameters") or {}).get("model")
+                    statement = claim.get("statement") or (_written(canonical(model))[0] if model else claim["id"])
+                    return index, name, found, statement
+    return None
 
 
 def _mend(request, message):
@@ -2266,6 +2298,12 @@ class Inquiry:
             self.failed = dict(turn=key, solvers={})
         return self.failed["solvers"]
 
+    def _unfit(self):
+        """What each solver on the open turn found when the question gave it nothing to work, by its card, with the claim
+        it was sent. That batch is not saved either, and the solver has still read the question."""
+        self._faults()
+        return self.failed.setdefault("unfit", {})
+
     def _paused(self, turn, pause):
         """A pause the researcher can answer: for a chosen solver still to run that held no claim on this turn, once it
         read a claim of this question and found a counterexample or could not decide, or could not run because it is
@@ -2317,6 +2355,9 @@ class Inquiry:
                 attempt = "error"
                 seen = _said(pause.solver, f"failed on {len(failed)} different claims it read: "
                                            + "; ".join(dict.fromkeys(failed.values())))
+            # Its card found that the question gave it nothing to work, in a claim it was sent.
+            if seen is None and pause.solver in self._unfit():
+                attempt, seen = "inconclusive", _said(pause.solver, self._unfit()[pause.solver])
         if seen is None:
             raise ValueError(f"{pause.solver} held a claim you sent it on this turn, so it has taken this question and is "
                              "not paused. Say in a finding what it found about the question, on the claims it did not "
@@ -2420,6 +2461,15 @@ class Inquiry:
             except ValueError:
                 activity.report("batch_rejected", reason="selection_coverage", request_ids=list(map(digest, requests)))
                 raise
+            # A claim that passes its solver's rules can still settle nothing about the question. One the question gives
+            # its solver nothing to work in has still been read, and a pause may cite it.
+            if found := _hollow(turn, previous, requests):
+                at, name, hollow, statement = found
+                activity.report("check_rejected", index=len(saved) + 1 + at, reason="request_validation",
+                                draft_id=digest(reply.checks[at].request_json), message=hollow.says[:_SAID])
+                if hollow.found:
+                    self._unfit()[name] = f"{hollow.found}: {statement}"
+                raise ValueError(hollow.says)
             if reply.partial:
                 turn["partial"] = True
             else:
