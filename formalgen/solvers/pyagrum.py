@@ -14,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import select
 import selectors
 import signal
@@ -24,7 +25,7 @@ import tempfile
 import time
 
 from ..solver_evidence import Claim, Evidence
-from . import Card
+from . import Card, Hollow
 
 
 NAME, KIND, LIBRARY = "pyagrum", "causal", "pyAgrum"
@@ -1259,5 +1260,75 @@ def run(claim: Claim) -> Evidence:
     return Evidence(NAME, claim.id, KIND, status, tidy(details) | dict(shows=json.loads(shown)), _limits(job, got))
 
 
+# Words any made-up cause would carry, which never show that the question or a source named it.
+_GENERIC = frozenset("""a an and any background both but by can cause causes common confounder confounders confounding
+could drive driver drives effect else factor factors for from hidden in influence influences it latent of on or other
+shared signal something that the third thing to unknown unmeasured unnamed unobserved unseen variable what which
+""".split())
+
+
+def _named(name, label, told):
+    """Whether the question or a source read this turn names a cause: by any word of its name or of the reader's words
+    for it that a made-up cause would not carry anyway, plurals and endings aside."""
+    said = set(re.findall(r"[a-z]+", told.lower()))
+    for word in set(re.findall(r"[a-z]+", f"{name.replace('_', ' ')} {label}".lower())) - _GENERIC:
+        stem = word[:max(3, len(word) - 2)]
+        if len(word) >= 3 and any(seen.startswith(stem) for seen in said):
+            return True
+    return False
+
+
+def _even(row):
+    """Whether a row of chances is an even split, each state as likely as the next, any range sitting at its middle."""
+    chances = row.get("chances") if isinstance(row, dict) else None
+    if not isinstance(chances, dict) or not chances:
+        return False
+    for value in chances.values():
+        if isinstance(value, dict):
+            low, high = value.get("low"), value.get("high")
+            if not all(type(end) in (int, float) for end in (low, high)):
+                return False
+            best = value.get("best", (low + high) / 2)
+            if type(best) not in (int, float) or abs(best - (low + high) / 2) > 1e-6:
+                return False
+            value = best
+        if type(value) not in (int, float) or abs(value - 1 / len(chances)) > 1e-6:
+            return False
+    return True
+
+
+def hollow(claim, asked):
+    """An effect asked with nothing counted, of chances that are all even splits or beside a cause nobody measured that
+    neither the question nor a source read this turn names. Its answer follows from how it was built: even splits say
+    nothing, and an unnamed cause of both things makes the effect impossible to tell. A strength bounds the effect, so
+    it answers either way, and so does the same drawing without the cause beside it, which shows what the cause
+    changes."""
+    binding = (claim.get("parameters") or {}).get(NAME)
+    effect = binding.get("effect") if isinstance(binding, dict) else None
+    if not isinstance(effect, dict) or "counts" in binding:
+        return None
+    chances = binding.get("chances")
+    if isinstance(chances, list) and chances and all(map(_even, chances)):
+        return Hollow("Every chance in this pyAgrum binding is an even split and nothing was counted, so what it finds "
+                      "about the effect follows from numbers chosen to say nothing. Give each chance the value the "
+                      "question, a source read this turn or what is usual puts on it, saying which, with a range where "
+                      "you are unsure, or give counts. If nobody knows them, look them up before you bind.")
+    hidden, labels = binding.get("hidden"), binding.get("labels")
+    labels = labels if isinstance(labels, dict) else {}
+    beside = [(other.get("parameters") or {}).get(NAME) for other in asked.claims if other is not claim]
+    beside = [other for other in beside if isinstance(other, dict) and isinstance(other.get("effect"), dict)
+              and (other["effect"].get("of"), other["effect"].get("on")) == (effect.get("of"), effect.get("on"))]
+    for name, spec in (hidden.items() if isinstance(hidden, dict) else ()):
+        label = labels.get(name) if isinstance(labels.get(name), str) else ""
+        if ((isinstance(spec, dict) and spec.get("strength") is not None) or _named(str(name), label, asked.told)
+                or any(name not in (other.get("hidden") or {}) for other in beside)):
+            continue
+        return Hollow(f"pyAgrum's hidden cause {label or str(name).replace('_', ' ')} is named neither in the question nor "
+                      "in a source read this turn, and nothing was counted, so its finding that the effect cannot be told "
+                      "is built in. Keep it only with a source that names it, read this turn, or with a strength, or send "
+                      "beside this claim the same drawing without it, so the reader sees what it changes.")
+    return None
+
+
 CARD = Card(name=NAME, kind=KIND, order=70, library=LIBRARY, asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=FORMAT,
-            guide=GUIDE, hosted=False, packages=("pyagrum",))
+            guide=GUIDE, hosted=False, packages=("pyagrum",), hollow=hollow)

@@ -1742,8 +1742,9 @@ CARD = Card(
           '15 settings and searches the rest for the best and the worst, so invented ranges give invented corners. Go as deep as '
           'the best choice staying best when the shakiest unknown goes to either end of its range, or the point where it flips. '
           'Bring back the best choice next to what they would do anyway, how forgiving it is and where it flips. Calling the '
-          'corners of invented ranges best and worst is going through the motions. It cannot say what to want, only what each '
-          'wish costs.',
+          'corners of invented ranges best and worst is going through the motions. Where PyMC reads the same model, SciPy '
+          'answers the decision: where the choice flips and the worst plausible case, never the posterior again. It cannot '
+          'say what to want, only what each wish costs.',
     code=Code(
         format=FORMAT, also="Can also search a plan written out as code: what you can change, what binds you and what you want.",
         guide='Write code beside the model when the person has several things to decide, limits that bind them or options to pick '
