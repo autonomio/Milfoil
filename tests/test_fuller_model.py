@@ -222,6 +222,10 @@ sales_next_month = Normal("next_month", level, spread)
                 "while True:\n    x = 1\naverage_wait = x": "Stopped after 200,000 steps in run 1",
                 "def f():\n    while True:\n        try:\n            yield env.timeout(0)\n        except Interrupt:\n            pass\nenv.process(f())\nenv.run()\naverage_wait = 1": "Stopped after 200,000 steps",
                 "average_wait = 7 ** 7 ** 9 % 10": "stopped after 3 seconds of computing", "average_wait = [1, 2]": "must end as one number", "def f():\n    average_wait = 1\nf()": "outside any function",
+                # The work inside a built-in is counted too, one step for each item it walks, so steps stop it, not seconds.
+                "average_wait = sum(range(10 ** 9)) * 0 + 1": "Stopped after 200,000 steps in run 1",
+                "x = [0] * 300000\nx.sort()\naverage_wait = 1": "Stopped after 200,000 steps in run 1",
+                "average_wait = len(list(zip(range(10 ** 9), range(10 ** 9))))": "Stopped after 200,000 steps in run 1",
                 "def f():\n    yield env.timeout(1)\n    x = [1][5]\nenv.process(f())\nenv.run()\naverage_wait = 1": "Line 3: IndexError", "average_wait = mean([])": "no number in 1,000 of 1,000 runs",
             }.items():
                 with self.subTest(code=code[:40]):
@@ -231,7 +235,8 @@ sales_next_month = Normal("next_month", level, spread)
 
     def test_a_process_that_takes_too_much_memory_is_stopped(self):
         with patch.object(fuller_model, "MEMORY", 200 << 20):
-            row = self.simpy(WAIT, "x = [0]\nfor i in range(28):\n    x = x + x\n    y = sorted(x)\naverage_wait = len(x)")
+            # Doubling a list walks no built-in, so only memory stops it.
+            row = self.simpy(WAIT, "x = [0]\nfor i in range(28):\n    x = x + x\n    y = x + x\naverage_wait = len(x)")
         self.assertRegex(row["details"]["error"], "GB of memory")
 
     def test_the_code_runs_without_this_process_s_settings(self):
@@ -245,6 +250,28 @@ sales_next_month = Normal("next_month", level, spread)
         self.assertNotIn("SECRET_KEY", seen)
         self.assertNotEqual(seen["HOME"], os.environ.get("HOME"))
         self.assertIn("-P", seen["command"])
+
+    def test_a_built_in_takes_a_step_for_each_item_it_walks(self):
+        step = fuller_run._counter()
+        self.assertEqual(step(0, range(5)), range(5))  # What it walks comes back as it was, counted.
+        self.assertEqual(list(step(0, zip("ab", "cd"))), [("a", "c"), ("b", "d")])
+        self.assertIs(step(0, 2.5), 2.5)  # A number walks nothing.
+        for given in (range(fuller_run.STEPS + 1), range(10 ** 20), zip(range(10 ** 9), range(10 ** 9))):
+            with self.subTest(given=given), self.assertRaises(fuller_run.Stopped):
+                fuller_run._counter()(0, given)
+        # Code within the limit runs as before: a loop of 1,000 passes over a sum of 100 values each time.
+        self.assertNotIn("error", self.simpy(WAIT, "x = list(range(100))\nfor i in range(1000):\n    y = sum(x)\naverage_wait = 1")["details"])
+
+    def test_a_spread_past_1e154_is_still_a_spread(self):
+        # 4,000 runs that all give -4e300: their spread is 0, though its squares would overflow, and the formula's -1
+        # lies far from them, so the two disagree.
+        m = Model(dict(quantities=dict(x=dict(low=0, high=1)), result="kept", formula="0 * x - 1", claim=[">=", -1])).decided()
+        self.assertEqual(fuller_model._luck(np.full(4000, -4e300)), 0.0)
+        self.assertTrue(fuller_model._allowed(m, np.full(4000, -4e300), False)[0]["outside"])
+        self.assertAlmostEqual(fuller_model._luck(np.array([3e300, -3e300])) / 1e300, 3 * 1.25 * 3 / 2 ** 0.5)
+        # Results without an end could be anywhere: nothing says they agree with the formula.
+        self.assertEqual(fuller_model._luck(np.array([1.0, np.inf])), float("inf"))
+        self.assertTrue(fuller_model._allowed(m, np.array([-1.0, np.inf]), False)[0]["outside"])
 
     def test_rounding_never_decides_a_comparison(self):
         price = 2.60 - 0.05 - 0.05 - 0.05 - 0.05

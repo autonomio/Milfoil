@@ -23,6 +23,9 @@ TILL = dict(quantities=dict(seconds_to_serve=dict(low=75, high=110, unit="s"), m
 # Twelve unknowns and no results: PyMC sends fewer of its draws than it drew.
 PARTS = dict(quantities={f"part_{i}": dict(low=0, high=10) for i in range(12)}, result="total", formula=" + ".join(f"part_{i}" for i in range(12)),
              claim=[">", 61.3])
+# A limit with more digits than six, e times the log of 2: cut, or rounded to the result's range, the claim would read "at
+# most 1.88417" or "at most 1.88", which a world at 1.884 does not keep.
+HARVEST = dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="y", formula="exp(a)*log(1 + b)", claim=["<=", 1.88417038536372])
 STALL = dict(quantities=dict(price=dict(low=25, high=40, best=32.5, unit="EUR", choice=True), people=dict(low=8, high=14), clay=dict(low=6, high=9)),
              result="profit", unit="EUR", formula="people*(price - clay) - 180", claim=[">=", 150])
 
@@ -40,9 +43,12 @@ class PymcFormTests(unittest.TestCase):
     def test_the_form_counts_and_weighs_only_what_pymc_drew(self):
         with TemporaryDirectory() as folder:
             files = []
-            for name, model, choice in (("shift", SHIFT, None), ("till", TILL, None), ("stall", STALL, "price"), ("parts", PARTS, None)):
+            for name, model, choice in (("shift", SHIFT, None), ("till", TILL, None), ("stall", STALL, "price"), ("parts", PARTS, None),
+                                        ("harvest", HARVEST, None)):
                 check, claim, checks = checked(model)
                 shows = check["details"]["shows"]
+                # The limit as text only where the six digits of details would cut it.
+                self.assertEqual(shows["claim"], [model["claim"][0], "1.88417038536" if name == "harvest" else model["claim"][1]])
                 values, _ = draws.unpack(shows)
                 rings = []
                 for c, column in enumerate(shows["columns"]):

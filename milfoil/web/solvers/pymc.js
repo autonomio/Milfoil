@@ -40,6 +40,11 @@ function coarse(value, width) {
   return Number(value).toLocaleString("en", {maximumFractionDigits: digits, minimumFractionDigits: 0});
 }
 
+// A number as the claim gives it: up to 12 significant digits, never rounded to a range.
+function exact(value) {
+  return (Number(value.toPrecision(12)) + 0).toLocaleString("en", {maximumSignificantDigits: 12});
+}
+
 // A give or take of a tenth of the range, at one significant digit.
 function tenth(width) {
   if (!(width > 0)) return 1;
@@ -155,7 +160,8 @@ export function show(place, check, context = {}) {
   const shows = check?.details?.shows;
   if (!shows?.draws) return;
   const model = read(shows), {columns} = model, result = columns.length - 1;
-  const drawn = scales(model), claim = shows.claim, quantities = context.claim?.domain ?? {}, units = context.claim?.units ?? {};
+  // The claim's limit comes as text where the solver's six digits would cut it, as at most 1.88417038536.
+  const drawn = scales(model), claim = [shows.claim[0], Number(shows.claim[1])], quantities = context.claim?.domain ?? {}, units = context.claim?.units ?? {};
   const small = check.details.small, code = columns.some(column => column.own);
   // The thread's world is the thread's: only a pull sets told, pulled, said and elsewhere. The move plays the claim's own
   // worlds, so it waits while the thread is pulled. The reader's own controls change the ring and which odds to show, and
@@ -184,20 +190,29 @@ export function show(place, check, context = {}) {
   // so that a pull both copies answer is read out once, by the reading's. The page's voice also keeps the reading's line
   // to the claim's item: a claim the page puts back for another claim's pull says nothing, and a drag is read out once,
   // when it ends.
+  // A copy's words belong to the copy and to the sentence it is drawn after, which holds the glyph: a press on the glyph
+  // plays the copy's move, and counts as working in the copy.
   line.setAttribute("aria-live", context.copy ? "off" : "polite");
-  const speak = context.voice?.(line, () => context.copy ? root : root.closest("li") ?? root) ?? (text => { line.textContent = text; });
+  const siblings = [...(place.parentNode?.children ?? [])], sentence = siblings[siblings.indexOf(place) - 1] ?? null;
+  const speak = context.voice?.(line, () => context.copy ? [root, sentence] : root.closest("li") ?? root) ?? (text => { line.textContent = text; });
   const art = shape("svg", {class: "pymc-art", role: "img"});
   const note = make("p", "pymc-note");
   note.id = `pymc-note-${++notes}`;
   const controls = make("div", "pymc-controls");
   root.append(head, art, line, controls, note);
   if (context.copy && !context.voice) {
+    const quiet = e => { if (!root.contains(e.relatedTarget ?? null)) line.setAttribute("aria-live", "off"); };
     root.addEventListener("focusin", () => line.setAttribute("aria-live", "polite"));
-    root.addEventListener("focusout", e => { if (!root.contains(e.relatedTarget ?? null)) line.setAttribute("aria-live", "off"); });
+    root.addEventListener("focusout", quiet);
+    // The glyph's press plays this copy's move, so the copy speaks it, until the focus leaves the glyph.
+    place.addEventListener?.("pymc-move", () => line.setAttribute("aria-live", "polite"));
+    sentence?.addEventListener?.("focusout", quiet);
   }
   place.append(root);
 
-  const claimed = `${label(columns[result].name)} is ${owned(WORDS, claim[0]) ?? claim[0]} ${coarse(claim[1], columns[result].high - columns[result].low)}${unit(columns[result])}`;
+  // The limit is written as the claim gives it, to 12 digits, so that the line reads the claim that was tested: rounded to
+  // the result's range, "at most 1.88417038536" would read "at most 1.88", which a world at 1.884 does not keep.
+  const claimed = `${label(columns[result].name)} is ${owned(WORDS, claim[0]) ?? claim[0]} ${exact(claim[1])}${unit(columns[result])}`;
   head.textContent = code ? "100 worlds the code drew that fit your results" : shows.before ? "100 worlds that fit what you know, after your results" :
     "100 worlds that fit your ranges. Nothing measured on this case yet";
 
