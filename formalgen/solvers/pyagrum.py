@@ -633,13 +633,37 @@ def _too_much(job):
 
 # ---------------------------------------------------------------- the process of its own
 
+def _footprint(pid):
+    """What macOS counts against a process of ours, in bytes, or None where it cannot be read: its footprint, or what it holds
+    resident where that is more, from the system's own library. ps cannot stand in for it. It is set-user-ID, which a sandbox refuses to start, so the watch read
+    nothing and never stopped the process; and what it reads, the pages resident now, leaves out what the system has
+    compressed, which on macOS is much of a process that grows."""
+    import ctypes
+
+    class Usage(ctypes.Structure):  # rusage_info_v0, from <sys/resource.h>.
+        _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(name, ctypes.c_uint64) for name in (
+            "user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups", "pageins", "wired_size", "resident_size",
+            "phys_footprint", "proc_start_abstime", "proc_exit_abstime")]
+
+    try:
+        usage = Usage()
+        if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 0, ctypes.byref(usage)) == 0:
+            return max(usage.phys_footprint, usage.resident_size)
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def _memory(pid):
     """What a process holds now, in bytes."""
     try:
         return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
     except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        return int(shown or 0) * 1024
+        pass
+    if sys.platform == "darwin" and (held := _footprint(pid)) is not None:
+        return held
+    shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return int(shown or 0) * 1024
 
 
 def _talk(process, given):

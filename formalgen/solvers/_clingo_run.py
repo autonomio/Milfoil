@@ -36,6 +36,8 @@ POOLED = 5_000_000  # parts of the rules once clingo writes out each ; in them, 
 CONDITIONED = 5_000_000  # steps of clingo's work to ground the conditional literals of a program (_crowd): about 2 s
 SHIFTED = 16_500_000  # atoms each atom of a ground disjunction reads, as clasp writes it out, over a program: about 800 MB
 READINGS = 20  # so many of those readings count as one atom that can go either way, in each model the search goes through
+CYCLED = 7  # times a ground disjunction's readings count where what it makes reaches what it reads through plain atoms
+UNPOOLED = 64  # copies of a looped rule written out in Python, one for each combination of the parts of its ;
 
 C = A = None  # clingo and clingo.ast, loaded before the files close
 
@@ -340,9 +342,10 @@ class Program:
         # copy Milfoil makes of its rule. Where no rule orders anything, nothing is read for it.
         rules = [item for item in self.entries if item["section"] == "rules"]
         if any(_orders(statement) for item in rules for statement in item["statements"]):
-            bounds = _bounds(self.items)
+            bounds, steady = _bounds(self.items), _steady(self.items)
             for item in rules:
-                item["statements"] = [_measured(statement, item["where"], bounds) for statement in item["statements"]]
+                sure = item["read"] <= steady
+                item["statements"] = [_measured(statement, item["where"], bounds, sure) for statement in item["statements"]]
 
     def _facts(self, item):
         for statement in item["statements"]:
@@ -634,10 +637,39 @@ def _deepest(term, sources, bounds):
     return deepest
 
 
-def _measured(statement, where, bounds):
+def _steady(items):
+    """The kinds of atom no unknown, choice or disjunction can change, nor a loop through not: what clingo works out
+    whole while it grounds, as facts are. A kind no rule makes is steady, as it never holds. Read by kinds of atom, so
+    it never says steady of what may go either way, only, now and then, not of what is."""
+    rules = [item for item in items if item["section"] == "rules"]
+    loose = set().union(*(item["made"] for item in items if item["section"] == "unknowns"))
+    edges = {}
+    for item in rules:
+        for kind in item["read"]:
+            edges.setdefault(kind, set()).update(item["made"])
+    part = _components(edges)
+    for item in rules:
+        for rule in item["statements"]:
+            turned = set().union(*(_atoms(literal) for literal in rule.body if not (
+                literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom")))
+            if rule.head.ast_type.name in ("Aggregate", "Disjunction") or any(
+                    part.get(kind) == part.get(made) for kind in turned for made in item["made"]):
+                loose |= item["made"]
+    grew = True
+    while grew:
+        grew = False
+        for item in rules:
+            if item["read"] & loose and not item["made"] <= loose:
+                loose |= item["made"]
+                grew = True
+    return set().union(*(item["made"] | item.get("read", set()) for item in items)) - loose
+
+
+def _measured(statement, where, bounds, sure=False):
     """A rule with each ordering of terms the rules can nest deeper than SHALLOW sent through Milfoil's own count as
     clingo grounds it: a comparison as @__order(where, left, code, right, ...) > 0, which holds where it does, and the
-    first term of an element of a #min or a #max as @__weigh(where, index, kind, term, shared...), the same term. A
+    first term of an element of a #min or a #max as @__weigh(where, index, kind, term, shared...), the same term, its
+    kind saying which it takes and, where sure, that the rule reads only what is steady (_steady). A
     comparison of more than two terms in a body or a condition, as in A < B < C, is split into its pairs, as clingo
     reads it, so a = in it gives its value as before. Everything else is as written."""
     if statement.ast_type.name != "Rule":
@@ -672,7 +704,7 @@ def _measured(statement, where, bounds):
                     here = literal.location
                     terms[0] = A.Function(here, "__weigh", [
                         A.SymbolicTerm(here, C.String(where)), A.SymbolicTerm(here, C.Number(ranged)),
-                        A.SymbolicTerm(here, C.Number(function == "Max")), terms[0],
+                        A.SymbolicTerm(here, C.Number((function == "Max") + 2 * sure)), terms[0],
                         *(A.Variable(here, name) for name in sorted(_variables(element) & shared))], 1)
                 elements.append(element.update(terms=terms, condition=compare(element.condition, inner)))
             ranged += function in ("Min", "Max")
@@ -771,16 +803,19 @@ def _held_order(where, first, *rest):
     return C.Number(int(holds))
 
 
-def _weighed(where, index, largest, term, *shared):
+def _weighed(where, index, kind, term, *shared):
     """The first term of an element of a #min or a #max, as clingo grounds it, the same term. clingo orders each such
     term against every other of its aggregate, three times over where the aggregate gives its rule a value: so the k-th
-    term for the same values of the variables it shares costs 7 * k times the square of its depth, plus one."""
+    term for the same values of the variables it shares costs 7 * k times the square of its depth, plus one. Where the
+    rule reads only what is steady, clingo works the aggregate out as it grounds, each term against the one it holds so
+    far: t(f(X),N+1) :- t(X,N), N < 30 over r(1..1000), with m(M) :- M = #max { X : d(X) }, grounds in 0.02 s. So such a
+    term costs the square of its depth once."""
     key = (where, index, shared)
     taken = _WEIGHED[key] = _WEIGHED.get(key, 0) + 1
     depth, read = _measure(term)
-    kind = "largest" if largest.number else "smallest"
-    _charge(CALL + READ * read + 7 * taken * (depth + 1) ** 2, where.string, f"takes the {kind} of", depth,
-            f"Take the #{'max' if largest.number else 'min'} of numbers instead")
+    largest, sure = kind.number & 1, kind.number & 2
+    _charge(CALL + READ * read + (1 if sure else 7 * taken) * (depth + 1) ** 2, where.string,
+            f"takes the {'largest' if largest else 'smallest'} of", depth, f"Take the #{'max' if largest else 'min'} of numbers instead")
     return term
 
 
@@ -1256,6 +1291,7 @@ class Counter:
 
     def __init__(self, program=None):
         self.count, self.weights, self.shifted, self.program = 0, 0, 0, program
+        self.disjunctions = []  # each ground disjunction's atoms, at most GROUND of them, to tell after grounding which go round
 
     def _tick(self):
         self.count += 1
@@ -1271,6 +1307,7 @@ class Counter:
             # clasp writes a disjunction out as a rule for each of its atoms, which reads every other one, so 5,000 atoms in
             # one disjunction take 1 GB, and each model the search goes through reads them all again (Solver.size).
             self.shifted += len(head) * (len(head) - 1)
+            self.disjunctions.append(tuple(head))
             if self.shifted > SHIFTED:
                 raise Grew(f"A disjunction in the rules holds {len(head):,} atoms once clingo grounds it. clingo makes a rule "
                            "of each atom of a disjunction that reads every other one, and the disjunctions come to more than "
@@ -1482,18 +1519,41 @@ def _pools(program, counted):
     many: 80 rules of 1,024 copies each, 3.6M parts, took 660 MB, and one rule of 78,732 copies, 3.5M parts, about 1 GB,
     half again as much. Counted twice, one statement may hold 2.5M parts: 15 such literals in one rule took 614 MB. A ;
     in a condition copies only the conditional literal, and conditional literals cost clingo
-    far more than they look (_crowd). Milfoil's own checks of a rule are counted with it."""
+    far more than they look (_crowd). Milfoil's own checks of a rule are counted with it. A rule that reads what it makes,
+    as ok :- not ok, p0(0;1), …, p11(0;1) does, costs clingo about the square of its copies, as each copy is grounded
+    again with every other: 4,096 such copies took 793 MB, and with ok in place of not ok 2.6 GB, where 4,096 copies of a
+    rule that reads nothing it makes took 87 MB. The copies of every rule that makes and reads one kind of atom are
+    grounded again with each other, as one rule's are: two such rules of 2,048 copies each took 785 MB, as one of 4,096
+    did. So for each kind of atom, half the square of all those copies is counted as parts, beside their own."""
     nodes = sum(count[1] for _, count in counted)
+    copies = {}
+    for statement, count in counted:
+        for kind in _rereads(statement) if count[0] > 1 else ():
+            copies[kind] = copies.get(kind, 0) + count[0]
+    again = sum(total ** 2 // 2 for total in copies.values())
     most = max((count[1] for _, count in counted), default=0)
-    if nodes + most > POOLED:
+    if nodes + again + most > POOLED:
         return (f"The ; in the rules write them out as {sum(count[0] for _, count in counted):,} rules before anything is "
                 f"grounded, with {nodes:,} parts in all, Milfoil's own checks of them among them, and those of the statement "
                 f"that holds the most, {most:,}, count twice, as one statement written out takes clingo more memory "
-                f"than the same parts spread over many: past the {POOLED:,} counted. Each ; in a rule's head or "
+                f"than the same parts spread over many"
+                + (f", and {again:,} more for the copies of a rule that reads what it makes, which clingo grounds again with "
+                   "each other copy" if again else "")
+                + f": past the {POOLED:,} counted. Each ; in a rule's head or "
                 "body copies the whole rule once for each of its parts, and the copies multiply. Put the values in facts, "
                 "such as v(0;1)., and read them from there, or split the question")
     total, steps = _crowd([count for _, count in counted])
     return _crowded(program, total) if steps > CONDITIONED else None
+
+
+def _rereads(statement):
+    """The kinds of atom a rule makes that it also reads, anywhere in its body."""
+    if statement.ast_type.name != "Rule":
+        return set()
+    head = statement.head
+    literals = [head] if head.ast_type.name == "Literal" else [element.literal for element in getattr(head, "elements", ())]
+    made = set().union(*(_signatures(literal.atom.symbol) for literal in literals if literal.atom.ast_type.name == "SymbolicAtom"))
+    return made & set().union(*(_atoms(literal) for literal in statement.body)) if made else set()
 
 
 def _crowd(counts):
@@ -1586,6 +1646,20 @@ class Solver:
         except RuntimeError:
             raise Refused(_grounding(program, said)) from None
         self.ground, self.weights, shifted = counter.count, counter.weights, counter.shifted
+        if cycled := _head_cycles(program):
+            # clasp checks each model of a disjunction whose atoms reach each other through plain atoms for a smaller one,
+            # before it gives the first: at 2,000 atoms that took 20 s, with no conflict, and it grows about as the fourth
+            # power of the atoms. Such a disjunction's readings count CYCLED times.
+            going = {atom.literal for name, arity, positive in cycled
+                     for atom in self.ctl.symbolic_atoms.by_signature(name, arity, positive)}
+            round_ = [len(head) for head in counter.disjunctions if not going.isdisjoint(head)]
+            if shifted + (CYCLED - 1) * sum(n * (n - 1) for n in round_) > SHIFTED:
+                raise Grew(f"A disjunction in the rules makes what it reads, through plain atoms, and holds "
+                           f"{max(round_):,} atoms once clingo grounds it. "
+                           "clingo then checks each answer of it for a smaller one before it gives the first, which takes "
+                           f"about {CYCLED} times what writing it out does, and the disjunctions come to more than "
+                           f"{SHIFTED:,} such readings before the search began. Where exactly one atom is to hold, write a "
+                           "choice, such as 1 { p(X) : q(X) } 1, or narrow the ranges, such as 1..1000")
         for code, message in said:
             if message.startswith("<milfoil>"):
                 continue  # A check of Milfoil's own, such as one that would divide by zero, which clingo then skips.
@@ -1764,6 +1838,11 @@ def _strict(number, statement, item, loop=None, beneath=False, shadowed=False, g
         return [_guarded(statement, ("__strict",))]
     head = statement.head
     if loop and head.ast_type.name in ("Literal", "Disjunction"):
+        if _pooled(statement)[0] > UNPOOLED:
+            # Written out here, each copy would be three statements, which _pools would count only once clingo had them:
+            # ok :- not ok, p0(0;1), …, p9(0;1) gave 3,073, and took gringo past 1 GB. Kept as written, clingo writes the
+            # pools out itself, as they are counted, and the loop is a choice in every combination.
+            return [_guarded(statement, ("__strict",)), _moved(_free(statement))]
         found, variants = [_guarded(statement, ("__strict",))], statement.unpool() if shadowed else []
         gates = [_gates(variant, loop) for variant in variants]
         odd = grounded and head.ast_type.name == "Literal"
@@ -2239,7 +2318,8 @@ def work(job):
               | {signature for item in program.unknowns for signature in item["made"]})
     rules, probes, below, looped, crowd = [], [], _beneath(program), _looped(program), []
     shadows, odd = _shadows(program, below, looped), _odd_atoms(program, below, looped)
-    rules += [_rule(_atom("__odd", _term(symbol)), []) for symbol in odd or ()]
+    rules += [_rule(_atom("__odd", _term(symbol)), [A.Literal(_place(), A.Sign.NoSign, A.SymbolicAtom(_term(gate)))
+                                                    for gate in gates]) for symbol, gates in odd or ()]
     for number, item in enumerate(program.items):
         counts = Counts(number)
         for at, statement in enumerate(item["statements"]):
@@ -2421,6 +2501,34 @@ def _looped(program):
             if part[number] in odd and any(part[kind] == part[number] for kind in reads)}
 
 
+def _head_cycles(program):
+    """The kinds of atom made by a disjunction in the rules whose kinds reach what it reads plainly, through what rules
+    read plainly and make, as p(X) : r(X) :- go with go :- p(X) does: such a disjunction is not free of head cycles, and
+    clasp checks each of its models for a smaller one. Read by kinds of atom, as _looped reads loops."""
+    edges, disjunctions = {}, []
+    for item in program.entries:
+        if item["section"] != "rules":
+            continue
+        for rule in item["statements"]:
+            plain = set().union(*(_atoms(literal) for literal in rule.body if literal.ast_type.name == "Literal"
+                                  and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom"))
+            for kind in plain:
+                edges.setdefault(kind, set()).update(item["made"])
+            if rule.head.ast_type.name == "Disjunction" and len(rule.head.elements) and item["made"]:
+                disjunctions.append((item["made"], plain))
+    cycled = set()
+    for made, plain in disjunctions:
+        seen, todo = set(made), list(made)
+        while todo:
+            for following in edges.get(todo.pop(), ()):
+                if following not in seen:
+                    seen.add(following)
+                    todo.append(following)
+        if seen & plain:
+            cycled |= made
+    return cycled
+
+
 def _odd_parts(edges, ways):
     """Which strongly connected part of a graph each node is in, and the parts closed by an odd number of turns: those
     whose nodes cannot be coloured two ways so that each edge with a turn joins two colours and each without one joins
@@ -2453,8 +2561,8 @@ class _Grounded:
     0, since more of it then counts for less. Only an atom of a kind in wanted, or one of clingo's own, is kept: no other
     atom can be on a loop with them."""
 
-    def __init__(self, wanted):
-        self.wanted, self.rules, self.names = wanted, array.array("q"), {}
+    def __init__(self, wanted, free=frozenset()):
+        self.wanted, self.rules, self.names, self.free, self.chosen = wanted, array.array("q"), {}, free, {}
 
     def rule(self, choice, head, body):
         if not choice and head and body:
@@ -2468,6 +2576,8 @@ class _Grounded:
     def output_atom(self, symbol, atom):
         if atom:  # a fact has no number, and is on no loop
             self.names[atom] = symbol if (symbol.name, len(symbol.arguments), symbol.positive) in self.wanted else None
+            if symbol in self.free:
+                self.chosen[atom] = symbol
 
 
 def _odd_atoms(program, below, looped):
@@ -2499,7 +2609,12 @@ def _odd_atoms(program, below, looped):
             counts = Counts(number)  # each combination of values counts, as in the search, so the same limit stops it
             counted += [*(counts.rule(statement) for statement in item["statements"]), *counts.rules]
     statements = [*counted, *(item["statements"][0] for item in program.unknowns)]
-    reading = _Grounded(set().union(*(looped[number] for number in heads)))
+    # An unknown with no condition, of a kind no rule makes, goes either way in every combination, whatever the rules do:
+    # a ground rule that reads it plainly takes its loop round only where it is so.
+    made = set().union(*(item["made"] for item in program.entries if item["section"] == "rules"))
+    free = frozenset(item["atom"] for item in program.unknowns
+                     if not item["statements"][0].body and not item["made"] & made)
+    reading = _Grounded(set().union(*(looped[number] for number in heads)), free)
     ctl = C.Control(["--warn=none"], logger=lambda code, message: None)
     ctl.register_observer(reading)
     ctl.register_observer(Counter(program))
@@ -2512,20 +2627,29 @@ def _odd_atoms(program, below, looped):
         return None
     del ctl
     names, rules, edges, ways, at = reading.names, reading.rules, {}, {}, 0
+    # The edges some rule makes whatever the free unknowns are, and for each other edge the free unknowns each rule that
+    # makes it reads plainly, any one set of which takes it round.
+    always, gated = {}, {}
     kept = lambda atom: names.get(atom, True) is not None
     while at < len(rules):
         made, node = [atom for atom in rules[at + 1:at + 1 + rules[at]] if kept(atom)], -at - 1
         at += 1 + rules[at]
         read = rules[at + 1:at + 1 + rules[at]]
         at += 1 + rules[at]
+        gate = tuple(sorted({literal for literal in read if literal > 0 and literal in reading.chosen}))
         if len(made) > 1:  # A rule with a ; stands between what it reads and what it makes, so its edges grow as it does.
             edges[node], made = set(made), [node]
+            always[node] = set(edges[node])
         for literal in read if made else ():
             atom, turn = abs(literal), int(literal < 0)
             if not kept(atom):
                 continue
             following = edges.setdefault(atom, set())
             for head in made:
+                if gate:
+                    gated.setdefault((atom, head), set()).add(gate)
+                else:
+                    always.setdefault(atom, set()).add(head)
                 if head in following:
                     was = ways.get((atom, head), (0,))
                     if turn not in was:
@@ -2534,10 +2658,34 @@ def _odd_atoms(program, below, looped):
                     following.add(head)
                     if turn:
                         ways[atom, head] = (1,)
-    part, odd = _odd_parts(edges, ways)
+    # An atom that reads itself under not, as rests :- sick, not rests does, is on an odd loop by itself, and only the
+    # rules that make it need be choices there: once they are, the other rules of its part leave a case whatever they
+    # read of it, unless they make an odd loop of their own without it. So such a loop is taken out of the graph before
+    # its parts are coloured, and its atom is on an odd loop where the loop's own rule can go round. Then the even loop
+    # works :- not rests, rests :- not works holds as written beside it, and one of the two holds in every case.
+    selves = {atom for atom, following in edges.items() if atom in following and 1 in ways.get((atom, atom), (0,))}
+    plain = lambda graph: {atom: following - {atom} if atom in selves else following for atom, following in graph.items()}
+    part, odd = _odd_parts(plain(edges), ways)
+    # A part that is odd only through edges a free unknown gates is odd only where one of those gates holds: where none
+    # does, what can go round is what the other edges leave, and no loop there is odd. So the same even loop holds as
+    # written where rests :- sick, not rests cannot go round, wherever sick is not so.
+    steady, alone = _odd_parts(plain(always), ways)
     makes = set().union(*(program.entries[number]["made"] for number in heads))
-    return [symbol for atom, symbol in names.items() if symbol is not None and part.get(atom) in odd
-            and (symbol.name, len(symbol.arguments), symbol.positive) in makes]
+    gates = {}
+    for (one, other), held in gated.items():
+        if one != other and part.get(one) == part.get(other):
+            gates.setdefault(part[one], set()).update(held)
+    found = []
+    for atom, symbol in names.items():
+        if symbol is None or (symbol.name, len(symbol.arguments), symbol.positive) not in makes:
+            continue
+        if steady.get(atom) in alone or atom in selves and atom in always.get(atom, ()):
+            found.append((symbol, ()))
+            continue
+        held = set(gates.get(part[atom], ())) if part.get(atom) in odd else set()
+        held |= gated.get((atom, atom), set()) if atom in selves else set()
+        found += [(symbol, tuple(reading.chosen[literal] for literal in gate)) for gate in sorted(held)]
+    return found
 
 
 def _components(edges):

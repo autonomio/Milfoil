@@ -277,6 +277,20 @@ class Guards(unittest.TestCase):
         self.assertEqual(found.status, "error")
         self.assertIn("more than 50 MB of memory", found.details["reason"])
 
+    def test_memory_is_watched_where_ps_cannot_run(self):
+        # On macOS the watch read memory through ps, which is set-user-ID: under a sandbox it reads nothing, the watch saw 0,
+        # and a question past MEMORY ran to its end, "supported" where it should have been stopped.
+        def refused(args, **kwargs):
+            if args[:1] == ["ps"]:
+                return engine.subprocess.CompletedProcess(args, 1, "", "ps: Operation not permitted")
+            return run(args, **kwargs)
+
+        run = engine.subprocess.run
+        with patch.object(engine, "MEMORY", 50 << 20), patch.object(engine.subprocess, "run", refused):
+            found = ask(car())
+        self.assertEqual(found.status, "error")
+        self.assertIn("more than 50 MB of memory", found.details["reason"])
+
     def test_computing_time_is_limited_by_the_process_itself(self):
         with patch.object(engine, "SECONDS", 1):
             found = ask(car())

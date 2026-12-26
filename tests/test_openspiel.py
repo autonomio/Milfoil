@@ -780,6 +780,7 @@ class Guards(unittest.TestCase):
         self.assertEqual(evidence.status, "unavailable")
         self.assertIn("not installed", evidence.details["error"])
 
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")  # Without it, run says so before it reads what was found.
     def test_nothing_settled_is_no_answer(self):
         found = dict(rounds=1000, sides=2, perfect=False, opposed=False, span=[1, 1], places=[], ranges=[], looked=dict(counted=False),
                      learned=dict(play=[[0.5, 0.5], [0.5, 0.5]], gains=[0.2, 0.1], openspiel=[0.2, 0.1], gets=[0, 0], calm=False, place=None),
@@ -2443,6 +2444,73 @@ class TheFifthPass(unittest.TestCase):
         self.assertEqual(openspiel._span([3.0, 3.0], ""), "3")
         self.assertEqual(openspiel._span([1.25, 3.5], "euros"), "1.25 to 3.5 euros")
         self.assertEqual(openspiel._span([F(3), F(3) + F(1, 10**40)], ""), "3")
+
+
+def mixlong(chain=100, k=4, q=10**26 + 3):
+    """A chain of long chances, go (q-1)/q and out 1/q, whose every exit is a world of its own, each the same k-by-k game,
+    neither side seeing the world or the other's move. Past the whole chain you want to match and the rival to differ, so both
+    mix over all k moves; in the rare worlds what each pair of moves pays differs by world. So the mix that leaves the other
+    side nothing to choose between is about k times as long as any chance or payoff."""
+    lines, ending = [], {}
+
+    def world(w, first):
+        lines.append(f'p "" 1 1 "{"row" if first else ""}" {{ {" ".join(f'"r{i}"' for i in range(k))} }} 0')
+        for i in range(k):
+            lines.append(f'p "" 2 1 "{"col" if first and not i else ""}" {{ {" ".join(f'"c{j}"' for j in range(k))} }} 0')
+            for j in range(k):
+                pays = (1 + (i == j), 1 + (i != j)) if w == chain else (1 + (i * k + j + w) % 3, 1 + (i + 2 * j + 3 * w) % 4)
+                ending.setdefault(pays, len(ending) + 1)
+                lines.append(f't "" {ending[pays]} "" {{ {pays[0]} {pays[1]} }}')
+    lines += [f'c "" {j + 1} "" {{ "go" {q - 1}/{q} "out" 1/{q} }} 0' for j in range(chain)]
+    world(chain, True)
+    for w in range(chain - 1, -1, -1):
+        world(w, False)
+    return dict(me="me", game=efg(["me", "rival"], lines))
+
+
+def long_cells(moves=12, depth=34):
+    """Each of your moves against each of the rival's leads down a line of depth chances, each stopping it at odds of 1 in
+    10**18, where you get your move's number and the rival its own: so each side's last move is best whatever the other does,
+    and every number is long."""
+    lines, cells = [f'p "" 1 1 "" {{ {" ".join(f'"m{i}"' for i in range(moves))} }} 0'], moves * moves
+    for cell in range(cells):
+        if cell % moves == 0:
+            lines.append(f'p "" 2 1 "" {{ {" ".join(f'"r{j}"' for j in range(moves))} }} 0')
+        for _ in range(depth):
+            lines += ['c""1""{"s"e"g"(1-e)}0', f't""{cell + 1}""{{{cell // moves} {cell % moves}}}']  # Tight, to fit 200,000.
+        lines.append(f't""{cells + cell + 1}""{{0 0}}')
+    return dict(me="me", game=efg(["me", "rival"], lines), numbers=dict(e={"value": "1/1000000000000000000", "from": "person"}))
+
+
+@unittest.skipUnless(HAS, "OpenSpiel is not installed")
+class TheFollowUps(unittest.TestCase):
+    """What the sixth pass left open: checking a mix was weighed by the game's digits, not the mix's, and the answers to your
+    plans shared one allowance for long numbers, so the first plans could leave the rest unanswered."""
+
+    def test_a_mix_longer_than_the_game_is_weighed_by_its_own_digits_before_it_is_checked(self):
+        # The review's mixlong_100_4: 2,601 digits in one mix over four moves each, where the game's chances have 27. Its check
+        # was paid for at 27 digits, took 8 s, and then the process gave up with "more than 3,600 digits" after 10.6 s.
+        evidence = run(mixlong())
+        self.assertNotEqual(evidence.status, "error", evidence.details.get("error"))
+        self.assertTrue(evidence.details["looked"]["cut"])
+        from formalgen.solvers import _openspiel_run as child
+        ledger = child.Ledger(27, child.LEDGER[0])
+        self.assertTrue(ledger.can(100_000))
+        self.assertFalse(ledger.spend_at(2_601, 100_000))
+        self.assertTrue(ledger.long)
+        self.assertEqual((ledger.left, ledger.work), (child.LEDGER[0], math.inf), "nothing is paid for a check refused")
+        self.assertEqual(ledger.weighs(27), (ledger.weight, ledger.length), "the ledger is back at the game's own digits")
+        self.assertTrue(ledger.spend_at(20, 100_000), "a mix as short as the game is paid for as before")
+
+    def test_every_plan_of_yours_has_its_answer_where_the_numbers_are_long(self):
+        # The review's deep_12_34: the rival's r11 is best whatever you do, but nine of your twelve plans read "no answer was
+        # found in which they settle (counting stopped early)", as the first three spent the answers' allowance for long numbers.
+        evidence = run(long_cells())
+        self.assertIn("rival: always r11", evidence.details["says"])
+        answers = evidence.details["shows"]["answers"]
+        self.assertEqual(len(answers), 12)
+        self.assertEqual([(row["plan"], row["cut"], len(row["places"])) for row in answers if row["cut"] or not row["places"]], [])
+        self.assertEqual({tuple(row["places"][0]["play"][1]) for row in answers}, {(0.0,) * 11 + (1.0,)})
 
 
 @unittest.skipUnless(HAS, "OpenSpiel is not installed")

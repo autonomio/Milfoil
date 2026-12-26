@@ -63,7 +63,7 @@ ONCE = 14, 3            # What each solve does once at each place: building the 
 LEARNED = 7, 8          # At each place OpenSpiel learns at: reading the game in and its play back; and its own measure of what
                         # is left to gain, for each side. The first round is paid for with these.
 LEDGER = 5_000_000, 1_000_000, 3_000_000  # Operations counting may spend on long numbers beyond what short ones cost, each weighed by
-                                          # its length: for the game, for the answers to your moves, and for all variants together.
+                                          # its length: for the game, for the answers to each of your moves, and for all variants together.
 EXACT = 20_000_000, 16_000_000, 12_000_000  # Operations on exact numbers counting may take, whatever their length: for the game,
                                              # for all variants together, and for the answers to your moves.
 LOOSE = 1e-6            # How far a floating point mix may miss before counting no longer checks it exactly.
@@ -110,11 +110,27 @@ class Ledger:
     kept back for later is kept for passes through the tree, in operations."""
 
     def __init__(self, digits=0, steps=0, work=math.inf, account=None):
+        self.left, self.work, self.long, self.digits = steps, work, False, digits
+        self.weight, self.length = self.weighs(digits)
+        self.account = Account() if account is None else account
+
+    @staticmethod
+    def weighs(digits):
+        """What an operation on numbers of digits weighs: on long numbers, and as a share of a short one's rate."""
         # (digits / BASE) ** 1.5, from a square root, which every computer rounds the same, never from its own power function.
         size = digits / BASE
-        self.weight, self.left, self.work, self.long = size * math.sqrt(size) if digits > SHORT else 0.0, steps, work, False
-        self.length = 1 + (min(digits, SHORT) - FROM) / PER if digits > FROM else 1
-        self.account = Account() if account is None else account
+        return size * math.sqrt(size) if digits > SHORT else 0.0, 1 + (min(digits, SHORT) - FROM) / PER if digits > FROM else 1
+
+    def spend_at(self, digits, steps):
+        """spend, for steps whose numbers have digits, where those are more than the variant's own: checking a mix whose
+        shares are longer than any chance or payoff works on the shares' length, and is weighed by it."""
+        if digits <= self.digits:
+            return self.spend(steps)
+        saved, (self.weight, self.length) = (self.weight, self.length), self.weighs(digits)
+        try:
+            return self.spend(steps)
+        finally:
+            self.weight, self.length = saved
 
     def ticks(self, steps, work=None, rate=PASS):
         """What steps taking work operations cost in ticks, at rate for an operation, and on long numbers LONGER more for each
@@ -1127,6 +1143,13 @@ def _reach(values, seen=None):
     return [tidy(x) or (5e-324 if (x if seen is None else seen[s]) else 0.0) for s, x in enumerate(values)]
 
 
+def _digits(mix):
+    """The most digits in the top or bottom of any share of a mix, from their bits, never by writing them out."""
+    bits = max((max(abs(share.numerator).bit_length(), share.denominator.bit_length()) for part in mix for share in part.values()),
+               default=0)
+    return bits * 0.30103
+
+
 def _place(tree, counted, play, mix, exact, how, gauged=None):
     # How likely anyone is to have a choice to make, and where play comes at all, with the chances of the exact tree: a float
     # would make a long line of small chances 0, and say that play never comes where it does. gauged is what each side could
@@ -1273,7 +1296,7 @@ def solve(job, variant, full=True, game=None, share=None):
                 mixes, tied = mixes + [one], tied + [False]
         for mix, tie in zip(mixes, tied):
             # Checking a way to settle goes through the whole tree in exact numbers, so it is paid for too.
-            if not tree.ledger.spend(tree.check):
+            if not tree.ledger.spend_at(_digits(mix), tree.check):
                 # A way left unchecked is no way found: where it was the one way, that is no longer known either.
                 looked |= dict(cut=True, every=False, at_most_two=False, unique=False)
                 ranges = [pair for pair in ranges if max(pair) < len(places)]
@@ -1333,8 +1356,10 @@ def solve(job, variant, full=True, game=None, share=None):
             theirs = tree.choices([k for k in range(tree.n) if k != me])
             each = account.left / count
             for plan in range(count):
-                # Each plan has operations and ticks of its own, so what is found for one never hangs on the plans listed before it.
-                tree.ledger.work, tree.ledger.account = EXACT[2] // count, Account(each)
+                # Each plan has operations, operations on long numbers and ticks of its own, so what is found for one never hangs
+                # on the plans listed before it. Its ticks bound its time, long numbers included: a game of long chances whose
+                # first plans spent the answers' whole allowance on long numbers left the later ones unanswered.
+                tree.ledger.work, tree.ledger.left, tree.ledger.account = EXACT[2] // count, LEDGER[1], Account(each)
                 if tree.n == 2:
                     other = 1 - me
                     column = [counted.grid[tuple(plan if k == me else q for k in range(2))] for q in range(len(counted.plans[other]))]

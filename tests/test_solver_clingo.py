@@ -1717,6 +1717,69 @@ class SixthReviewTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
+class CostOfWhatALoopReadsTests(unittest.TestCase):
+    """Work that clingo does for a rule that reads what it makes, which no count saw, and an even loop read as odd."""
+
+    stopped = GuardReviewTests.stopped
+
+    # A rule that reads its own head under not is copied for each choice of values written with ; in it, and clingo
+    # grounds each copy again with every other one: about the square of the copies. ok :- not ok, sick(anna), p0(0;1),
+    # ..., p10(0;1) took main to 1 GB in 17 s, where without the loop the same pools answer in a second.
+
+    def test_the_copies_of_a_rule_that_reads_what_it_makes_are_counted_against_each_other(self):
+        def pooled(count, condition=" :- ok"):
+            body = ", ".join(f"p{i}(0;1)" for i in range(count))
+            return binding(["person(anna).", *[f"p{i}(0;1)." for i in range(count)]], [f"ok :- not ok, sick(anna), {body}."],
+                           ["{ sick(anna) }.", "{ home(anna) }" + condition + "."], ask=["ok/0"])
+
+        self.assertEqual(run(pooled(10)).status, "supported")
+        for count, condition in ((11, " :- ok"), (12, ""), (14, " :- ok")):
+            with self.subTest(count=count, condition=condition):
+                self.stopped(pooled(count, condition), "more for the copies of a rule that reads what it makes, which clingo grounds "
+                                                       "again with each other copy")
+
+    # clasp checks each answer of a disjunction that makes what it reads for a smaller one, which grows far faster than
+    # writing it out: p(X) : r(X) :- go. with go :- p(X). over 2,000 values took main 24 s, over 4,000 past the backstop.
+
+    def test_a_disjunction_that_makes_what_it_reads_counts_the_check_of_each_answer(self):
+        def cycled(values, back=True):
+            return binding([f"r(1..{values})."], ["p(X) : r(X) :- go.", "go :- start.", *(["go :- p(X)."] if back else [])],
+                           ["{ start }."], ask=["go/0"])
+
+        self.assertEqual(run(cycled(1000)).status, "supported")
+        self.assertEqual(run(cycled(4000, back=False)).status, "supported")
+        for values in (2000, 4000):
+            with self.subTest(values=values):
+                self.stopped(cycled(values), "A disjunction in the rules makes what it reads, through plain atoms, and holds")
+
+    # An odd loop that only an unknown lets go round makes its part odd only where that unknown is so. Elsewhere an even
+    # loop in the same part holds as written, and a condition that reads it can fail, which leaves the combination out.
+
+    def test_an_even_loop_beside_an_odd_one_holds_as_written_where_the_odd_one_cannot_go_round(self):
+        rules = ["works(anna) :- not rests(anna).", "rests(anna) :- not works(anna).", "rests(anna) :- sick(anna), not rests(anna)."]
+        evidence = run(binding(["person(anna)."], rules, ["{ sick(anna) }.", "{ home(anna) } :- not works(anna), not rests(anna)."]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        self.assertIn("The rules can all hold together, however the 2 unknowns fall.", evidence.details["says"])
+        # Without sick(anna), works(anna) always holds, so home(anna)'s condition cannot: left out, not ruled out.
+        rules = ["works(anna;bob) :- person(anna), not excused(anna).", "excused(P) :- works(P), sick(P), hours(P,H), H + 2 > 8."]
+        evidence = run(binding(["person(anna).", "person(bob).", "hours(anna,7)."], rules,
+                               ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."]))
+        self.assertIn("in 1 of the 3 combinations of the unknowns", evidence.details["says"])
+
+    # Where a #max reads only what no unknown, choice or loop can change, clingo works it out as it grounds, each term
+    # once: over 1,000 terms 30 deep it grounds in 0.02 s, which main stopped as past the ordering count.
+
+    def test_the_largest_of_terms_that_nothing_can_change_is_counted_once_each(self):
+        def settled(values, depth):
+            return binding([f"r(1..{values})."], ["t(r(K),0) :- r(K).", f"t(f(X),N+1) :- t(X,N), N < {depth}.",
+                                                  f"d(X) :- t(X,{depth}).", "m(M) :- M = #max { X : d(X) }."], ask=["m/1"])
+
+        for values, depth in ((1000, 30), (30, 600)):
+            with self.subTest(values=values, depth=depth):
+                self.assertEqual(run(settled(values, depth)).status, "supported")
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
     """clingo's counts of a job, pinned. ground and named come from grounding, the same code on every platform, so they
     are pinned everywhere. conflicts and models follow clasp's search, and so does the digest of the whole evidence: each
