@@ -2434,7 +2434,9 @@ class Inquiry:
             sources = turn.get("sources", [])
             if (reply.answer or reply.checks or turn["checks"]
                     or not _within_budget([s["url"] for s in sources] + reply.fetch)):
-                raise ValueError("Request up to four public URLs in total before checks or an answer")
+                raise ValueError("Request up to four public URLs"
+                                 + (f" and {library.MAX_READS} library reads" if library.lenses() else "")
+                                 + " in total before checks or an answer")
             activity.report("fetching", count=len(reply.fetch))
             fetched = fetch(reply.fetch)
             activity.report("fetched", failed=sum(bool(s["error"]) for s in fetched))
@@ -2567,7 +2569,9 @@ class Inquiry:
             if self.project:
                 turn["world"] = self.project.pin(turns[:-1], reply.answer.findings)
             if library.lenses():
-                library.check(reply.answer, [s for t in [*turns[:-1], turn] for s in t.get("sources", [])])
+                thread = [*turns[:-1], turn]
+                library.check(reply.answer, [s for t in thread for s in t.get("sources", [])],
+                              "\n".join(text for t in thread for text in (t["input"], t["selected"]) if text))
             turn["answer"] = validate_answer(reply.answer, turn["checks"], new=True, sources=turn.get("sources", []))
             if turn["checks"]:
                 execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))

@@ -19,6 +19,10 @@ _MAX_BYTES = 32 * 1024
 _MAX_URL = 2048
 
 
+class Closed(ValueError):
+    """An address this desk does not read, with the reason the worker is told."""
+
+
 class Source(Record):
     url: str = Field(max_length=_MAX_URL)
     retrieved_at: str
@@ -46,8 +50,8 @@ def _public_url(value):
             or any(re.search(r"token|password|signature|secret|api[-_]?key|^(key|auth|sig)$", key, re.I)
                    for key in url.query)):
         raise ValueError("Expected a public HTTPS URL without credentials")
-    if library.paper_host(url.raw_host.lower()) and library.lenses():
-        raise ValueError("Papers are read through the lens library")
+    if library.paper_url(url.raw_host.lower(), url.raw_path_qs) and library.lenses():
+        raise Closed(library.NO_PAPERS)
     return url
 
 
@@ -74,6 +78,8 @@ async def _read(session, value):
                     if not text.strip() or "\0" in text:
                         raise ValueError("Expected UTF-8 text")
                     return Source(url=str(url), retrieved_at=stamp, text=text, truncated=truncated, error="")
+    except Closed as error:
+        return Source(url=value[:_MAX_URL], retrieved_at=stamp, text="", truncated=False, error=str(error))
     except (aiohttp.ClientError, OSError, ValueError, KeyError):
         pass
     return Source(url=str(url) if url else "", retrieved_at=stamp, text="", truncated=False,

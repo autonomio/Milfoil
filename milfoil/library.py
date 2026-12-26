@@ -1,7 +1,8 @@
 """Each lens reads only its own papers: one read-only file per lens, every passage traced to its stored copy.
 
 MILFOIL_LIBRARY names the folder. Without it nothing changes. With it there is no web search, papers come
-from the library alone, and an answer may only name papers and passages that were put in front of it."""
+from the library alone, and an answer may only name papers and passages that were put in front of it.
+A folder without library files is an error, never a quiet return to web search."""
 
 from collections import Counter
 from contextlib import closing
@@ -11,23 +12,35 @@ from pathlib import Path
 import re
 import sqlite3
 import unicodedata
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
+
+from formalgen.phenomena import FAMILIES
 
 PREFIX = "library:"
 MAX_READS = 8
 PASSAGES, PER_PAPER, GAPS = 8, 2, 5
+MAX_BYTES = 32 * 1024
 _ADDRESS = re.compile(r"library:([a-z0-9_-]+)\?(.+)", re.S)
 _MARK = re.compile(r"\[([a-z0-9_-]+):(\d+)\]")
-_QUOTED = re.compile(r"[\"“]([^\"“”]{12,}?)[\"”][\s,.;:]*\[([a-z0-9_-]+):(\d+)\]")
-_DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"“”<>]+", re.I)
+# In an answer, any bracket may hold marks: one, or several in a row.
+_BRACKET = re.compile(r"\[([^\[\]]*)\]")
+_NAMED = re.compile(r"(?<![\w-])([a-z][a-z0-9_-]*)\s*:\s*(\d+)(?![\w-]|[.:]\d)", re.I)
+_QUOTE = re.compile(r"\"([^\"\n]+)\"|“([^“”]+)”|«([^«»]+)»|(?<!\w)‘([^‘’]+)’(?!\w)")
+# A sentence ends here, unless the dot belongs to an abbreviation or an initial.
+_STOPS = re.compile(r"(?<!\bal)(?<!\bvs)(?<!\bcf)(?<!\bpp)(?<!\bFig)(?<!\bEq)(?<!\bNo)(?<!e\.g)(?<!i\.e)(?<!\b[A-Z])[.!?][\"”’»)\]]*\s+|\n+")
+# A DOI runs to a space or to the markup around it: a Markdown link, code, a table, a second DOI.
+_DOI = re.compile(r"(?<![\d.])10\.\d{4,9}/(?:(?!\]\(|[,;](?:10\.\d|https?:|doi:))[^\s\"“”<>`|{}\\—])+", re.I)
 _STOP = frozenset("""a an and are as at be by can do does for from has have how in into is it its of on or that the
 their there these this to was were what when where which who why will with would between under than then not no""".split())
 # Where papers live. A lens reads them through the library, so the data reader does not open them.
-PAPER_HOSTS = ("doi.org", "arxiv.org", "biorxiv.org", "medrxiv.org", "ncbi.nlm.nih.gov", "europepmc.org",
-               "semanticscholar.org", "openalex.org", "crossref.org", "core.ac.uk", "scholar.google.com",
+PAPER_HOSTS = ("doi.org", "arxiv.org", "biorxiv.org", "medrxiv.org", "pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov",
+               "europepmc.org", "semanticscholar.org", "openalex.org", "crossref.org", "core.ac.uk", "scholar.google.com",
                "sciencedirect.com", "springer.com", "nature.com", "wiley.com", "jstor.org", "pnas.org",
                "science.org", "cell.com", "oup.com", "tandfonline.com", "sagepub.com", "plos.org", "frontiersin.org",
                "mdpi.com", "aps.org", "iop.org", "ssrn.com", "researchgate.net", "projecteuclid.org")
+# NCBI holds papers and public data side by side: only its paper pages and paper databases are closed.
+_NCBI_PAPERS = re.compile(r"/(?:pmc|pubmed|books)(?:/|$)|/entrez/.*[?&]db=(?:pubmed|pmc|books)\b", re.I)
+NO_PAPERS = "Papers are read through the lens library: library:<lens>?<question>"
 
 
 def folder():
@@ -36,13 +49,20 @@ def folder():
 
 
 def lenses():
-    """The lenses that have a library, or none when no library is installed."""
+    """The lenses that have a library, or none when no library is set."""
     root = folder()
-    return sorted(p.stem for p in root.glob("*.sqlite")) if root and root.is_dir() else []
+    if root is None:
+        return []
+    if not (names := sorted(p.stem for p in root.glob("*.sqlite")) if root.is_dir() else []):
+        raise ValueError("MILFOIL_LIBRARY names a folder without library files. Point it at a folder of <lens>.sqlite "
+                         "files, or remove the setting to search the web again")
+    return names
 
 
-def paper_host(host):
-    return any(host == name or host.endswith("." + name) for name in PAPER_HOSTS)
+def paper_url(host, path=""):
+    """Whether an address leads to papers. path includes the query."""
+    return (any(host == name or host.endswith("." + name) for name in PAPER_HOSTS)
+            or (host == "ncbi.nlm.nih.gov" or host.endswith(".ncbi.nlm.nih.gov")) and bool(_NCBI_PAPERS.search(path)))
 
 
 def _open(lens):
@@ -97,32 +117,66 @@ def read(address):
         lens, question = match[1], unquote_plus(match[2]).strip()
         found, gaps = search(lens, question)
         parts = [_entry(lens, row) for row in found] or ["No passage in this lens's library has these words. Try others."]
-        if gaps:
-            parts.append("Known papers the library holds no copy of. Never cite them. They only mean that work exists: "
-                         + "; ".join(f"{g['title']} ({g['year'] or 'no year'})" for g in gaps))
-        text = "\n\n".join(parts).encode()[:32 * 1024].decode("utf-8", "ignore")
-        return dict(url=url, retrieved_at=stamp, text=text, truncated=False, error="")
+        tail = ["Known papers the library holds no copy of. Never cite them. They only mean that work exists: "
+                + "; ".join(f"{g['title'][:300]} ({g['year'] or 'no year'})" for g in gaps)] if gaps else []
+        # Whole passages only: the last ones go first, and the record says so.
+        kept = len(parts)
+        while kept > 1 and len("\n\n".join(parts[:kept] + tail).encode()) > MAX_BYTES:
+            kept -= 1
+        text = "\n\n".join(parts[:kept] + tail).encode()
+        return dict(url=url, retrieved_at=stamp, text=text[:MAX_BYTES].decode("utf-8", "ignore"),
+                    truncated=kept < len(parts) or len(text) > MAX_BYTES, error="")
     except (ValueError, sqlite3.Error, OSError) as error:
         return dict(url=url, retrieved_at=stamp, text="", truncated=False,
                     error=str(error) if isinstance(error, ValueError) else "The library could not be read.")
 
 
-_TOKEN = re.compile(r"(?:(?<![^\W_])-[\s-]*(?=\d))?[^\W_]+(?:(?<=\d)[.,](?=\d)[^\W_]+)*|[<>=≤≥≠≈±]")
+_SIGNS = "<>=≤≥≠≈±~%‰+*×·/^"
+_TOKEN = re.compile(rf"(?:(?<![^\W_])-[\s-]*(?=\d))?[^\W_]+(?:(?<=\d)[.,](?=\d)[^\W_]+)*|[{re.escape(_SIGNS)}]")
+_RAISED = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_THOUSANDS = re.compile(r"\d{3}(?!\d)")
+
+
+def _plain(text):
+    """One spelling for what looks the same: dashes, raised digits as ^5, fractions as 1/2."""
+    text = re.sub("[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+", lambda m: "^" + m[0].translate(_RAISED), text)
+    text = re.sub(r"(?<=\d)(?=[¼-¾⅐-⅞])", " ", text)
+    return re.sub("[−–‐‑‒]", "-", unicodedata.normalize("NFKC", text).replace("⁄", "/").lower())
+
+
+def _opens(before, piece):
+    """Whether a quote may start here: not in half of a hyphenated word, no "linear" out of "non-linear", and not
+    inside a number, no 2 out of 1/2 or 000 out of 1 000."""
+    if re.search(r"[^\W_]-\s*$", before):
+        return False
+    return not (piece.lstrip("-")[0].isdigit() and (re.search(r"[\d)]\s*[/^×·*]\s*$", before)
+                or re.search(r"(?<!\d)\d{1,3}\s$", before) and _THOUSANDS.fullmatch(piece)))
+
+
+def _closes(piece, after):
+    """Whether a quote may end here: no "error" out of "error-free", no 1 out of 1/2, 10^5, 5% or 1 000."""
+    if re.match(r"-\s*[^\W_]", after):
+        return False
+    return not (piece[-1].isdigit() and (re.match(r"\s*[/^%‰]|\s*[×·*]\s*\d", after)
+                or re.fullmatch(r"-?\d{1,3}", piece) and after[:1].isspace() and _THOUSANDS.match(after[1:])))
 
 
 def _pieces(text):
-    """Words, numbers with their sign and decimals, and comparison signs, run together, and where one may start or end."""
-    text = re.sub("[−–‐‑‒]", "-", unicodedata.normalize("NFKC", text).lower())
-    run, starts, ends = "", set(), set()
+    """Words, numbers with their sign and decimals, and signs of comparison and arithmetic, run together, and where a
+    quote may start or end. Whatever stands between two numbers stays, so 2-3 is not 23."""
+    text = _plain(text)
+    run, starts, ends, last = "", set(), set(), 0
     for token in _TOKEN.finditer(text):
-        # Half of a hyphenated word is not a word of its own: no "linear" out of "non-linear", no "error" out of "error-free".
-        if not re.search(r"[^\W_]-\s*$", text[max(0, token.start() - 8):token.start()]):
-            starts.add(len(run))
         piece = re.sub(r"\s", "", token[0])
+        if run and run[-1].isdigit() and piece.lstrip("-")[:1].isdigit():
+            run += re.sub(r"\s", "", text[last:token.start()]) or " "
+        last = token.end()
+        if _opens(text[max(0, token.start() - 8):token.start()], piece):
+            starts.add(len(run))
         # "- -1" is not "-1": every sign counts, but a quote may start at any of them.
         starts.update(len(run) + i for i in range(1, len(piece) - len(piece.lstrip("-"))))
         run += piece
-        if not re.match(r"-\s*[^\W_]", text[token.end():token.end() + 8]):
+        if _closes(piece, text[token.end():token.end() + 8]):
             ends.add(len(run))
     return run, starts, ends
 
@@ -152,28 +206,79 @@ def _texts(value):
             yield from _texts(item)
 
 
-def check(answer, sources):
-    """An answer names only passages and papers read in this thread, and quotes them word for word."""
-    delivered, dois = {}, set()
+def _dois(text):
+    """The DOIs a text names, in lower case and without the punctuation around them."""
+    found = []
+    for doi in _DOI.findall(re.sub(r"%[0-9a-f]{2}", lambda m: unquote(m[0]), text, flags=re.I)):
+        doi = re.split(r"[?#]", doi)[0]
+        while doi[-1] in ".,;:!?*_'’)]" and not (doi[-1] == ")" and doi.count("(") >= doi.count(")")):
+            doi = doi[:-1]
+        found.append(doi.lower())
+    return found
+
+
+def _marks(text, known):
+    """Each group of marks in a text, side by side or in one bracket: where it starts and ends, and what it names."""
+    groups = []
+    for bracket in _BRACKET.finditer(text):
+        marks = [(name.lower(), key) for name, key in _NAMED.findall(bracket[1]) if name.lower() in known]
+        if marks and groups and not re.search(r"\w", text[groups[-1][1]:bracket.start()]):
+            groups[-1] = groups[-1][0], bracket.end(), groups[-1][2] + marks
+        elif marks:
+            groups.append((bracket.start(), bracket.end(), marks))
+    return groups
+
+
+def _quotes(text, start, stop, titles):
+    """The quotes between two marks that stand in the second one's sentence, or in the one before it when only the
+    paper's title and year come between. A quote may hold several sentences."""
+    quotes = [m for m in _QUOTE.finditer(text) if start <= m.start() and m.end() <= stop]
+    begins = [start] + [m.end() for m in _STOPS.finditer(text, start, stop)
+                        if not any(q.start() < m.start() < q.end() - 1 for q in quotes)]
+    while len(begins) > 1:
+        rest = text[begins[-1]:stop]
+        for title in titles:
+            rest = rest.replace(title, "")
+        if re.search(r"[^\W\d_]", rest):
+            break
+        begins.pop()
+    return [next(filter(None, m.groups())) for m in quotes if m.end() > begins[-1]]
+
+
+def check(answer, sources, asked=""):
+    """An answer names only passages and papers read in this thread, and quotes them word for word.
+
+    asked is what the researcher wrote: its DOIs and words may be repeated."""
+    delivered, titles, dois, known = {}, [], set(_dois(asked)), {*FAMILIES, *lenses()}
     for source in sources:
-        if not source["url"].startswith(PREFIX) or source["error"]:
+        if source["error"]:
+            continue
+        if not source["url"].startswith(PREFIX):
+            dois.update(_dois(source["url"] + " " + source["text"]))  # A dataset has a DOI too.
             continue
         for block in source["text"].split("\n\n["):
             block = block if block.startswith("[") else "[" + block
             if mark := _MARK.match(block):
                 head, _, body = block.partition("\n")
                 delivered[mark[1], mark[2]] = _pieces(body.split("\n\nKnown papers the library")[0])
-                dois.update(d.rstrip(".,;)").lower() for d in _DOI.findall(head))
+                dois.update(_dois(head))
+                if title := re.match(r"\[[^\]]+\] (.+?) \((?:\d{4}|no year)\)\.", head):
+                    titles.append(title[1])
+    fair = [_pieces(text) for text in (asked, *dict.fromkeys(titles))]
     for text in _texts({k: v for k, v in answer.model_dump().items() if k != "files"}):
-        for mark in _MARK.finditer(text):
-            if (mark[1], mark[2]) not in delivered and mark[1] in lenses():
-                raise ValueError(f"{mark[0]} was not read in this thread. Cite passages the library returned")
-        for doi in _DOI.findall(text):
-            if doi.rstrip(".,;)]").lower() not in dois:
+        done = 0
+        for start, end, marks in _marks(text, known):
+            for name, key in marks:
+                if (name, key) not in delivered:
+                    raise ValueError(f"[{name}:{key}] was not read in this thread. Cite passages the library returned")
+            for quote in _quotes(text, done, start, titles):
+                if _pieces(quote)[0] and not any(said(place, quote) for place in [*(delivered[m] for m in marks), *fair]):
+                    raise ValueError(f"The words “{quote[:200]}” are not in {text[start:end]}. Copy them exactly, "
+                                     "or leave out the quotation marks")
+            done = end
+        for doi in _dois(text):
+            if doi not in dois:
                 raise ValueError(f"{doi} was not read in this thread. Name only papers the library returned")
-        for quote in _QUOTED.finditer(text):
-            if not said(delivered.get((quote[2], quote[3]), ""), quote[1]):
-                raise ValueError(f"The words quoted from [{quote[2]}:{quote[3]}] are not in that passage. Copy them exactly")
 
 
 GUIDE = """There is no web search. What is known about a lens comes from its library: a fixed set of papers chosen
@@ -181,11 +286,12 @@ beforehand, one set per lens. To read it return fetch with library:<lens>?<quest
 library:percolation?how does the threshold depend on uneven degrees. library in the context lists the lenses that
 have one. Up to eight library reads per turn, in one batch where you can. sources returns the passages, each starting
 with a mark like [percolation:12827], its paper, DOI and page. Put that mark after every statement that rests on a
-passage, and give the paper's title and year the first time. Quote only words that stand in the passage. Never name a
+passage, and give the paper's title and year the first time. Use quotation marks in a sentence
+with a mark only for words that stand in that passage, for a title, or for the researcher's own words. Never name a
 paper, author, DOI or finding from memory. When the library returns nothing useful, try other words once, then say that
 the lens's library does not cover it. Papers it lists as known without a copy show that work exists. Never say that
 nothing is known when it lists some, and never cite them. fetch may still read public datasets and APIs over HTTPS,
-never papers. """
+never papers. Respect requests to stay offline: the library is on this machine, public fetches are not. """
 
 
 def instructions(text):
