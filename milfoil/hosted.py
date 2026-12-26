@@ -8,6 +8,7 @@ from threading import RLock
 
 from formalgen import fence, milfoil as solvers
 
+from . import library
 from .inquiry import Inquiry
 from .providers import Providers
 from .research_settings import Research
@@ -83,5 +84,6 @@ if __name__ == "__main__":
     # Each claim runs in a process of its own, so one that never settles stops alone and every desk goes on answering.
     solvers.FENCED = True
     fence.start()
+    library.lenses()  # A library folder without files stops the desk here, before a question meets it.
     with PortalServer(("0.0.0.0", 8766), "/data") as server:
         server.serve_forever()

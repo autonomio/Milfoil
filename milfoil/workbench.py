@@ -19,7 +19,7 @@ from pydantic import Field
 
 from formalgen.phenomena import FAMILIES, standing
 from formalgen.milfoil import BACKENDS, CARDS
-from . import __version__, agent, looking, presentation, rerun as reruns
+from . import __version__, agent, library, looking, presentation, rerun as reruns
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
 from .sharing import Unavailable
@@ -923,6 +923,7 @@ class Server(ThreadingHTTPServer):
 
 
 def serve(port, document=None, *, database=":memory:", responder=None, no_sync=False, repository=None):
+    library.lenses()  # A library folder without files stops the desk here, before a question meets it.
     server = Server(("127.0.0.1", port), Handler)
     try:
         # Local databases can be shared, so leave other processes' attempts open.
