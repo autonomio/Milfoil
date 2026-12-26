@@ -1,5 +1,6 @@
 """OpenSpiel: where a game settles once every side has answered the others, each answer checked by a second method."""
 
+import contextlib
 from fractions import Fraction as F
 import importlib.util
 from itertools import combinations, product
@@ -22,6 +23,19 @@ from formalgen.solvers import cards, openspiel
 
 ROOT = Path(__file__).resolve().parents[1]
 HAS = importlib.util.find_spec("pyspiel") is not None
+
+
+@contextlib.contextmanager
+def refused_ps(module):
+    """ps refused as a sandbox refuses it, for it is set-user-ID: it cannot be started at all."""
+    real = module.subprocess.run
+
+    def started(args, **kwargs):
+        if args[:1] == ["ps"]:
+            raise PermissionError(1, "Operation not permitted", "ps")
+        return real(args, **kwargs)
+    with patch.object(module.subprocess, "run", started):
+        yield
 
 
 def run(binding, claim_id="question"):
@@ -752,6 +766,14 @@ class Guards(unittest.TestCase):
     def test_a_process_that_takes_too_much_memory_is_stopped(self):
         # Memory is looked at every half second, so the game is one that takes the process several seconds.
         with patch.object(openspiel, "MEMORY", 40 << 20):
+            evidence = run(CAFES)
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("more than 40 MB of memory", evidence.details["error"])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_memory_is_watched_where_ps_cannot_run(self):
+        # On macOS the watch read memory through ps, which a sandbox refuses to start. libproc is read instead.
+        with patch.object(openspiel, "MEMORY", 40 << 20), refused_ps(openspiel):
             evidence = run(CAFES)
         self.assertEqual(evidence.status, "error")
         self.assertIn("more than 40 MB of memory", evidence.details["error"])

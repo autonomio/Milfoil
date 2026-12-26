@@ -1,5 +1,6 @@
 """AEON as a solver: arrows in, loops and lasting changes out, each count checked by hand a second way."""
 
+import contextlib
 import copy
 import itertools
 import json
@@ -82,6 +83,19 @@ def small(*arrows, outside=None, rules=None, trouble=None, calm=None):
 
 
 QUARREL = WORKED["quarrel"]["binding"]
+
+
+@contextlib.contextmanager
+def refused_ps(module):
+    """ps refused as a sandbox refuses it, for it is set-user-ID: it cannot be started at all."""
+    real = module.subprocess.run
+
+    def started(args, **kwargs):
+        if args[:1] == ["ps"]:
+            raise PermissionError(1, "Operation not permitted", "ps")
+        return real(args, **kwargs)
+    with patch.object(module.subprocess, "run", started):
+        yield
 
 
 class CardTests(unittest.TestCase):
@@ -730,6 +744,13 @@ class GuardTests(unittest.TestCase):
 
     def test_a_process_that_takes_too_much_memory_is_stopped(self):
         with patch.object(aeon, "MEMORY", 1 << 20):
+            found = aeon.run(claim(DENSE))
+        self.assertEqual(found.status, "error")
+        self.assertIn("needed more than 1 MB of memory", found.details["error"])
+
+    def test_memory_is_watched_where_ps_cannot_run(self):
+        # On macOS the watch read memory and computing through ps, which a sandbox refuses to start. libproc is read instead.
+        with patch.object(aeon, "MEMORY", 1 << 20), refused_ps(aeon):
             found = aeon.run(claim(DENSE))
         self.assertEqual(found.status, "error")
         self.assertIn("needed more than 1 MB of memory", found.details["error"])

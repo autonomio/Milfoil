@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 
+from .. import usage
 from ..solver_evidence import Claim, Evidence
 from . import Card
 
@@ -200,14 +201,16 @@ def _usage(pid):
     computer: runnable, or waiting on the disk, which on a busy computer can last minutes without a second computed.
     None for what cannot be read.
 
-    Linux gives a thread's state in its own /proc/PID/task/TID/stat, and the process is ready if any thread is. macOS's
-    ps gives the state of the readiest thread already."""
+    Linux gives a thread's state in its own /proc/PID/task/TID/stat, and the process is ready if any thread is. On macOS
+    usage.darwin reads each thread's state from libproc, and ps, where that cannot be read, gives that of the readiest."""
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
         held = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
         seconds = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
     except (OSError, IndexError, ValueError):
-        shown = subprocess.run(["ps", "-o", "rss=,time=,state=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        if (seen := usage.darwin(pid)) is not None:
+            return seen.held, seen.seconds, seen.running or seen.disk
+        shown = usage.shown(pid, "rss=,time=,state=")
         try:
             return int(shown[0]) * 1024, _clock(shown[1]), shown[2][:1] in _READY
         except (IndexError, ValueError):

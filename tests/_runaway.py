@@ -21,6 +21,18 @@ def hog(claim):
         time.sleep(0.1)
 
 
+def heavy(claim):
+    """Work that grows as hog does, about 640 MB a second with little computing, but only to 1.25 GB, which it holds for
+    three seconds before it answers: so only a watch on its memory stops it, and where nothing watches it ends."""
+    held = []
+    for _ in range(20):
+        held.append(bytearray(64 << 20))
+        held[-1][::4096] = b"x" * len(range(0, 64 << 20, 4096))
+        time.sleep(0.1)
+    time.sleep(3)
+    return quick(claim)
+
+
 def refuse(claim):
     raise ValueError("x needs a low below its high")
 

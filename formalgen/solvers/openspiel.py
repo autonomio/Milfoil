@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 
+from .. import usage
 from ..solver_evidence import Claim, Evidence
 from . import Card
 
@@ -900,12 +901,11 @@ def job(spec):
 
 
 def _memory(pid):
-    """What a process holds now, in bytes."""
+    """What a process holds now, in bytes: from /proc on Linux, and elsewhere as usage.held reads it."""
     try:
         return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
     except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        return int(shown or 0) * 1024
+        return usage.held(pid)
 
 
 def _stop(process):

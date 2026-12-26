@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 
+from .. import usage
 from ..solver_evidence import Claim, Evidence
 from . import Card, Hollow
 
@@ -575,7 +576,9 @@ def _usage(pid):
         fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
         return memory, (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), fields[0] == "R"
     except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=,time=,state=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        if (seen := usage.darwin(pid)) is not None:
+            return seen.held, seen.seconds, seen.running
+        shown = usage.shown(pid, "rss=,time=,state=")
         if len(shown) != 3:
             return None
         days, _, clock = shown[1].rpartition("-")
