@@ -980,7 +980,8 @@ def verify_main(argv):
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RecursionError) as error:
         parser.exit(2, f"{parser.prog}: {str(error)[:800]}\n")
     print(json.dumps(report, indent=2))
-    return 0 if all(row["matched"] for row in report.get("replay", [])) else 1
+    # A receipt made by another Milfoil that comes out the same is reproduced, though not byte for byte.
+    return 0 if all(row["reproduced"] for row in report.get("replay", [])) else 1
 
 
 def main(argv=None):
