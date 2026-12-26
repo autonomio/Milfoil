@@ -8,15 +8,18 @@ document.documentElement.dataset.motion = "reduced";  // The move then ends at o
 // What the claim's thread needs of a window, as tests/thread.mjs gives it.
 globalThis.matchMedia = () => ({matches: true});
 globalThis.innerHeight = 800;
-globalThis.addEventListener = () => {};
-globalThis.removeEventListener = () => {};
+// The page's voice listens to the window for where the reader works.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+globalThis.removeEventListener = (type, fn) => { windowListeners[type] = (windowListeners[type] ?? []).filter(f => f !== fn); };
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
 globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = () => {};
 Element.prototype.setPointerCapture = function (id) { this.captured = id; };
 Element.prototype.hasPointerCapture = function (id) { return this.captured === id; };
 const {show, glyph, num, snap, stretchSaid} = await import("../milfoil/web/solvers/scipy.js");
 const {drawThread} = await import("../milfoil/web/thread.js");
-const {keepFocus} = await import("../milfoil/web/solver-forms.js");
+const {keepFocus, voice} = await import("../milfoil/web/solver-forms.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -30,15 +33,21 @@ const click = node => node.listeners.click.forEach(fn => fn({}));
 const bars = root => root.querySelectorAll("g").filter(g => g.classes().includes("bar"));
 const marked = root => bars(root).filter(g => g.classes().includes("at")).map(g => Number(g.getAttribute("data-i")));
 const cap = text => text[0].toUpperCase() + text.slice(1);
-// The page as the test reads it, every setting a number. A setting the page's six digits would move comes as text, and
-// so does each end of a stretch, in holds_at; the form itself is handed the page as it is.
+// The page as the test reads it, every setting and result a number. A setting the page's six digits would move comes as
+// text, as does a result they would carry across the limit, and each end of a stretch, in holds_at; the form itself is
+// handed the page as it is.
 function asNumbers(shows) {
   const out = structuredClone(shows), options = name => !!shows.decide?.[name]?.options;
   const settle = (row, keys) => keys.forEach(key => { if (typeof row?.[key] === "string") row[key] = Number(row[key]); });
   Object.values(out.quantities || {}).forEach(row => settle(row, ["low", "high", "best"]));
   Object.values(out.decide || {}).forEach(row => { if (!row.options) settle(row, ["low", "high", "best", "anyway"]); });
   for (const rows of [out.reach, out.anyway_reach])
-    for (const [name, cells] of Object.entries(rows || {})) if (!options(name)) cells.forEach(cell => { cell[0] = Number(cell[0]); });
+    for (const [name, cells] of Object.entries(rows || {})) cells.forEach(cell => {
+      if (!options(name)) cell[0] = Number(cell[0]);
+      // A result that six digits would carry across the limit comes as text, with the digits that keep it on its side.
+      for (const k of [1, 2]) if (typeof cell[k] === "string") cell[k] = Number(cell[k]);
+    });
+  if (out.plan) settle(out.plan, ["value", "mine"]);
   out.holds = {...out.holds, ...Object.fromEntries(Object.entries(out.holds_at || {}).map(([name, pairs]) => [name, pairs.map(pair => pair.map(Number))]))};
   if (typeof out.result?.claim?.[1] === "string") out.result.claim[1] = Number(out.result.claim[1]);
   return out;
@@ -527,6 +536,63 @@ for (const file of process.argv.slice(2)) {
     heard.push(live(copies[1].place), live(copies[0].place));
     expect(played === to && heard.join() === "off,polite,off,off,polite",
       `${name}: the copy's glyph played bar ${played} and its reading spoke as ${heard.slice(0, 4).join(", then ")}; the reading's as ${heard[4]}`);
+  }
+
+  // With the page's voice, as the desk draws its forms, the reading speaks only where the reader works. A pull of this
+  // claim, and putting it back, with the reader on another claim, says nothing. A drag on this claim's thread is read out
+  // once, when it lets go, by the reading alone. A press on the copy's glyph, in the sentence before the copy, reads the
+  // copy's move out there, and the reading says nothing.
+  if (away !== undefined) {
+    const page = new Element("div"), item = new Element("li"), elsewhere = new Element("li"), record = new Element("div");
+    const knob = new Element("button"), other = new Element("button"), readingPlace = new Element("div");
+    const copySentence = new Element("p"), copyPlace = new Element("div");
+    page.connected = true;
+    page.append(item, elsewhere, record);
+    item.append(knob, readingPlace);
+    elsewhere.append(other);
+    record.append(copySentence, copyPlace);
+    readingPlace.closest = selector => selector === "li" ? item : null;
+    copySentence.textContent = check.details.says;
+    glyph(copySentence, check);
+    const near = show(readingPlace, check, {voice}), far = show(copyPlace, check, {copy: true, voice});
+    const readingOf = place => place.querySelector("p.scipy-reading"), heard = [];
+    for (const [where, node] of [["reading", readingOf(readingPlace)], ["copy", readingOf(copyPlace)]]) {
+      const replace = node.replaceChildren, append = node.append;
+      let inside = false;
+      node.replaceChildren = function (...nodes) {
+        inside = true;
+        try { replace.apply(this, nodes); } finally { inside = false; }
+        if (this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+      node.append = function (...nodes) {
+        append.apply(this, nodes);
+        if (!inside && this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+    }
+    const told = () => JSON.stringify(heard.splice(0)), both = world => { near.pull(world); far.pull(world); };
+    const at = i => ({[first]: reach[i][0]});
+    tellWindow("keydown", other);
+    both(at(away));
+    both(null);
+    const put = told();
+    expect(put === "[]", `${name}: with the reader on another claim, a pull of this one and putting it back read out ${put}`);
+    tellWindow("pointerdown", knob);
+    for (const i of [away, to, away]) both(at(i));
+    const during = told();
+    tellWindow("pointerup", knob);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const after = JSON.parse(told());
+    expect(during === "[]" && after.length === 1 && after[0][0] === "reading" && after[0][1] === readingOf(readingPlace).textContent,
+           `${name}: a drag on the claim's thread read out ${during} while held, and ${JSON.stringify(after)} when it let go`);
+    tellWindow("keydown", other);
+    both(at(away));
+    told();
+    const press = copySentence.querySelector("button");
+    tellWindow("click", press);
+    click(press);
+    const played = JSON.parse(told());
+    expect(played.length && played.every(([where]) => where === "copy") && played.at(-1)[1] === readingOf(copyPlace).textContent,
+           `${name}: the copy's glyph, with the page's voice, read out ${JSON.stringify(played)}`);
   }
 
   const text = words(host) + " " + words(sentence);

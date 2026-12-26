@@ -90,6 +90,9 @@ for (const file of process.argv.slice(2)) {
   expect(beads(root).filter(b => b.classList.contains("pymc-yes")).length === filled, `${name}: filled beads are the worlds where the claim holds`);
   expect(line.textContent.includes(`In ${filled} of 100 worlds`) && line.textContent.includes(odds(shows.odds)),
          `${name}: the words count the beads: ${line.textContent}`);
+  // The claim's limit as the claim gives it, to 12 digits, never rounded to the result's range.
+  const limit = (Number(spec.claim[1].toPrecision(12)) + 0).toLocaleString("en", {maximumSignificantDigits: 12});
+  expect(new RegExp(` ${limit.replaceAll(".", "\\.")}(?![\\d,])`).test(line.textContent), `${name}: the words write the limit as ${limit}: ${line.textContent}`);
   expect(fits(root, shows.show.map(i => model.result[i]), shows.claim[1]), `${name}: the result's scale fits the beads on show: ${ends(root)}`);
   const drawn = [places(root), lines(root)];
 
@@ -322,7 +325,7 @@ for (const file of process.argv.slice(2)) {
   // "The full record" draws the sentence again, as a copy. The copy does not read out a pull, which the reading's own form
   // reads out already, unless the reader is working in it.
   {
-    const place = new Element("div");
+    const record = new Element("div"), sentence = add(record, "p"), place = add(record, "div");
     place.dataset.solver = "pymc";
     show(place, check, {claim, checks: [check], copy: true});
     const own = place.children[0], says = own.querySelector("p.pymc-line"), inside = own.querySelector("select.pymc-which");
@@ -336,6 +339,13 @@ for (const file of process.argv.slice(2)) {
     send("focusout", {target: inside, relatedTarget: null});
     expect(working === "polite" && within === "polite" && live() === "off",
            `${name}: the record's copy does not speak while the reader works in it, or goes on speaking after: ${working}, ${within}, ${live()}`);
+    // A press on the copy's glyph, in the sentence before it, plays the copy's move: the copy speaks it until the focus
+    // leaves the glyph.
+    fire(place, "pymc-move");
+    const pressed = live();
+    settle();
+    (sentence.listeners.focusout ?? []).forEach(fn => fn({relatedTarget: null}));
+    expect(pressed === "polite" && live() === "off", `${name}: the copy's glyph plays its move as ${pressed}, then ${live()} once the focus leaves it`);
   }
 
   // Its mark on the claim's thread, drawn by the thread itself while PyMC's sentence is read: on each scale of a quantity
@@ -436,8 +446,11 @@ for (const file of process.argv.slice(2)) {
   {
     const page = new Element("div"), item = add(page, "li"), elsewhere = add(page, "li"), record = add(page, "div");
     page.connected = true;
-    const reading = add(item, "div"), knob = add(item, "button"), away = add(elsewhere, "button"), copied = add(record, "div");
+    const reading = add(item, "div"), knob = add(item, "button"), away = add(elsewhere, "button"), copiedSentence = add(record, "p"), copied = add(record, "div");
+    copied.dataset.solver = "pymc";
     const near = show(reading, check, {claim, checks: [check], voice}), far = show(copied, check, {claim, checks: [check], copy: true, voice});
+    copiedSentence.append(check.details.says);
+    const copiedGlyph = glyph(copiedSentence, check);
     const lineOf = place => place.children[0].querySelector("p.pymc-line"), ring = copied.children[0].querySelector("select.pymc-which");
     const heard = [];
     for (const [where, node] of [["reading", lineOf(reading)], ["copy", lineOf(copied)]]) {
@@ -476,6 +489,17 @@ for (const file of process.argv.slice(2)) {
     both(at(0.2));
     expect(told() === JSON.stringify([["copy", lineOf(copied).textContent]]), `${name}: a key in the copy did not read out the copy's line alone`);
     both(null);
+    told();
+    // A press on the copy's glyph, which sits in the sentence before the copy, plays the copy's move and counts as working
+    // in the copy: what the move changes in the copy's line is read out there, and the reading says nothing.
+    if (shows.before) {
+      tellWindow("click", copiedGlyph);
+      fire(copied, "pymc-move");
+      settle();
+      const played = JSON.parse(told());
+      expect(played.length && played.every(([where]) => where === "copy") && played.at(-1)[1] === lineOf(copied).textContent,
+             `${name}: the copy's glyph played the copy's move and read out ${JSON.stringify(played)}`);
+    }
   }
 }
 
