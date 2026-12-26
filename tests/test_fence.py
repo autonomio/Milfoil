@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 from pathlib import Path
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
@@ -75,6 +76,18 @@ class FenceTests(unittest.TestCase):
         with patch("formalgen.milfoil.FENCED", False):
             theirs = json.dumps(milfoil.evaluate_plan(document, base=path.parent), allow_nan=False)
         self.assertEqual(mine, theirs)
+
+    def test_memory_is_watched_where_ps_cannot_run(self):
+        # On macOS the fence read memory through ps, which a sandbox refuses to start, so a claim past MEMORY was never
+        # stopped there. libproc is read instead.
+        real = subprocess.run
+
+        def started(args, **kwargs):
+            if args[:1] == ["ps"]:
+                raise PermissionError(1, "Operation not permitted", "ps")
+            return real(args, **kwargs)
+        with patch("formalgen.fence.MEMORY", 1 << 30), patch.object(subprocess, "run", started):
+            self.stopped("sympy", _runaway.heavy, r"needed more than 1 GB of memory")
 
     def test_every_engine_a_hosted_desk_runs_is_fenced(self):
         self.assertEqual(set(HOSTED), {"sympy", "z3", "scipy", "pymc", "simpy", "information", "coolprop", "interval",

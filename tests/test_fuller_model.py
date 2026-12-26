@@ -1,5 +1,6 @@
 """SimPy and PyMC code beside a small model: what it finds, what it may do and how it is held against the formula."""
 
+import contextlib
 from dataclasses import replace
 import json
 import os
@@ -37,6 +38,19 @@ def ask(model, **fuller):
         raise AssertionError(response["message"])
     claim, = (claim for group in response["result"]["profiles"].values() for claim in group)
     return {row["solver"]: row for row in claim["evidence"]}, claim["claim"]
+
+
+@contextlib.contextmanager
+def refused_ps(module):
+    """ps refused as a sandbox refuses it, for it is set-user-ID: it cannot be started at all."""
+    real = module.subprocess.run
+
+    def started(args, **kwargs):
+        if args[:1] == ["ps"]:
+            raise PermissionError(1, "Operation not permitted", "ps")
+        return real(args, **kwargs)
+    with patch.object(module.subprocess, "run", started):
+        yield
 
 
 class FullerModelTests(unittest.TestCase):
@@ -238,6 +252,13 @@ sales_next_month = Normal("next_month", level, spread)
             # Doubling a list walks no built-in, so only memory stops it.
             row = self.simpy(WAIT, "x = [0]\nfor i in range(28):\n    x = x + x\n    y = x + x\naverage_wait = len(x)")
         self.assertRegex(row["details"]["error"], "GB of memory")
+
+    def test_memory_is_watched_where_ps_cannot_run(self):
+        # On macOS the watch read memory through ps, which a sandbox refuses to start. libproc is read instead. The lists
+        # come to about 400 MB, and the code ends by itself where nothing stops it.
+        with patch.object(fuller_model, "MEMORY", 100 << 20), refused_ps(fuller_model):
+            row = self.simpy(WAIT, "x = [0]\nfor i in range(24):\n    x = x + x\n    y = x + x\naverage_wait = len(x)")
+        self.assertRegex(row["details"].get("error", ""), "GB of memory")
 
     def test_the_code_runs_without_this_process_s_settings(self):
         seen = {}

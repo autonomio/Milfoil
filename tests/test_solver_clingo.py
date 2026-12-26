@@ -1,5 +1,6 @@
 """clingo, the engine that says what follows from the rules: each worked question beside a second method, and each guard."""
 
+import contextlib
 from dataclasses import asdict
 import hashlib
 from importlib.util import find_spec
@@ -32,6 +33,19 @@ def binding(facts=(), rules=(), unknowns=(), ask=(), **more):
                 unknowns=[dict(text=text, means=f"unknown {n}") for n, text in enumerate(unknowns, 1)],
                 rules=[dict(text=text, means=f"rule {n}", source="the test") for n, text in enumerate(rules, 1)],
                 ask=list(ask), **more)
+
+
+@contextlib.contextmanager
+def refused_ps(module):
+    """ps refused as a sandbox refuses it, for it is set-user-ID: it cannot be started at all."""
+    real = module.subprocess.run
+
+    def started(args, **kwargs):
+        if args[:1] == ["ps"]:
+            raise PermissionError(1, "Operation not permitted", "ps")
+        return real(args, **kwargs)
+    with patch.object(module.subprocess, "run", started):
+        yield
 
 
 def run(parameters):
@@ -443,6 +457,14 @@ class GuardTests(unittest.TestCase):
 
     def test_memory_is_watched_from_outside(self):
         with patch.object(engine, "MEMORY", 1 << 20):
+            evidence = run(binding(["a(1..300)."], ["b(X,Y) :- a(X), a(Y)."], ask=["b/2"]))
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("more than 1 MB of memory", evidence.details["error"])
+
+    def test_memory_is_watched_where_ps_cannot_run(self):
+        # On macOS the watch read memory and computing through ps, which a sandbox refuses to start, so a question past
+        # MEMORY failed for another reason or ran to its end. libproc is read instead.
+        with patch.object(engine, "MEMORY", 1 << 20), refused_ps(engine):
             evidence = run(binding(["a(1..300)."], ["b(X,Y) :- a(X), a(Y)."], ask=["b/2"]))
         self.assertEqual(evidence.status, "error")
         self.assertIn("more than 1 MB of memory", evidence.details["error"])
