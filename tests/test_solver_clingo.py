@@ -1571,6 +1571,46 @@ class FifthReviewTests(unittest.TestCase):
         self.assertIn("leave open, stop(f(f(f(a)))).", evidence.details["says"])
 
 
+    # Pools. clingo writes out each ; before it grounds anything, so what it writes is counted before it starts: 16
+    # literals of two values each in one body made 65,536 rules and 1.2 GB on main, and a condition of 10 made 1,024
+    # conditional literals, which took 11.5 s. 12 and 9 answer, as on main.
+
+    def test_what_clingo_writes_out_of_each_choice_of_values_is_counted_before_it_starts(self):
+        def pooled(count, condition=False):
+            values = ", ".join(f"p{k}(0;1)" for k in range(count))
+            return binding(["go.", "q(1).", "r(1).", *(f"p{k}(0;1)." for k in range(count))],
+                           [f"c :- go, q(X) : r(X), {values}." if condition else f"c :- {values}."], ask=["c/0"])
+
+        for question in (pooled(12), pooled(9, condition=True)):
+            self.assertEqual(run(question).status, "supported", question["rules"])
+        self.stopped(pooled(16), "rules before anything is grounded, with")
+        self.stopped(pooled(10, condition=True), "The rules hold 2,048 conditional literals once clingo writes out the ; in them")
+
+    # A conditional literal costs clingo far more than it looks: its work to ground them grows with the square of how
+    # many the rules hold, and Milfoil's check of what a rule reads repeats the rest of the rule for each of them. One rule
+    # of 55 took 4.1 s on main, ten of 70 ran past 150 s, and twenty of 70 past 1 GB.
+
+    def test_conditional_literals_are_counted_with_the_checks_that_repeat_them(self):
+        def written(count, rules=1):
+            return binding(["c.", f"b(0..{count - 1})."], [f"a{n} :- " + ";".join(f"b({i}):c" for i in range(count)) + "."
+                                                          for n in range(rules)], ask=["a0/0"])
+
+        self.assertEqual(run(written(20)).status, "supported")
+        for question in (written(55), written(70, rules=10)):
+            self.stopped(question, "conditional literals once clingo writes out the ; in them, with Milfoil's own checks of them")
+
+    # clasp writes a disjunction out as a rule for each of its atoms, which reads every other one: 5,000 atoms in one
+    # took 1.05 GB on main, and each model reads them all again, so one of 3,000 took 21 s. A choice of one holds the
+    # same at the cost of its atoms alone.
+
+    def test_a_disjunction_is_counted_as_clasp_writes_it_out(self):
+        self.stopped(binding(["go."], ["p(X) : X = 1..50000 :- go."], ask=["p/1"]),
+                     "A disjunction in the rules holds 50,000 atoms once clingo grounds it")
+        with patch.object(engine, "MODELS", 1_000_000):
+            self.stopped(binding(["go."], ["p(X) : X = 1..300 :- go."], ask=["p/1"]), "write a choice in place of a long disjunction")
+            self.assertEqual(run(binding(["go."], ["1 { p(X) : X = 1..300 } 1 :- go."], ask=["p/1"])).status, "supported")
+
+
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
     """clingo's counts of a job, pinned. ground and named come from grounding, the same code on every platform, so they
