@@ -52,13 +52,14 @@ const release=()=>setTimeout(()=>{
 });
 for (const type of ["pointerup","pointercancel"]) globalThis.addEventListener?.(type,release,true);
 
-// Whether the reader works in scope, an element: the focus, a key or a press was last in it.
-export const working=scope=>!!scope && reader.path.includes(scope);
+// Whether the reader works in scope, an element or a list of them: the focus, a key or a press was last in one of them.
+export const working=scope=>[scope].flat().some(node=>!!node && reader.path.includes(node));
 
 // voice(region, scope) gives say(...nodes), which puts nodes, or strings, in place of what a live region holds. scope()
-// is the element the words belong to, such as a claim's item, or a copy of a form. They are read out only where the reader
-// works in it, and only when they change. Elsewhere they change quietly. While a pointer is held, they wait, and are read
-// out once, as they stand when it lets go.
+// is the element the words belong to, such as a claim's item, or a copy of a form, or a list of elements: a copy and the
+// sentence it is drawn after, so that a press on the sentence's glyph counts as working in the copy. The words are read
+// out only where the reader works in it, and only when they change. Elsewhere they change quietly. While a pointer is
+// held, they wait, and are read out once, as they stand when it lets go.
 export function voice(region, scope) {
   const again=()=>{
     if (!region.isConnected || !working(scope())) return;

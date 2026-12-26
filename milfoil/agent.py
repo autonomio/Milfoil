@@ -11,7 +11,8 @@ import sqlite3
 import sys
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
+from pydantic_core import PydanticCustomError
 
 from formalgen.equation_catalog import catalogs
 from formalgen.phenomena import FAMILIES, standing
@@ -76,11 +77,24 @@ class _Claim(_Object):
     stages: list[_Stage] = Field(min_length=1)
 
 
+# The most claims one evaluate may carry. Each claim can take a solver its full work, so a longer list is refused before
+# anything runs, rather than left to run for as long as it is long.
+CLAIMS = 32
+
+
 class Evaluate(_Request):
     """Run an inline plan. Lean and CalculiX require an explicit trusted base from the host."""
 
     operation: Literal["evaluate"]
-    claims: list[_Claim] = Field(min_length=1)
+    claims: list[_Claim] = Field(min_length=1, max_length=CLAIMS)
+
+    @field_validator("claims", mode="before")
+    @classmethod
+    def _few(cls, claims):
+        if isinstance(claims, list) and len(claims) > CLAIMS:
+            raise PydanticCustomError("too_many_claims", "{count} claims are more than the {most} one evaluate may carry. Send the rest in "
+                                      "another evaluate", dict(count=len(claims), most=CLAIMS))
+        return claims
 
 
 class _Test(_Object):

@@ -7,6 +7,7 @@ only when used.
 """
 
 import ast
+from itertools import islice
 import json
 import operator
 import sys
@@ -15,6 +16,11 @@ from .solvers import card
 
 
 STEPS = 200_000  # For one run.
+# The built-ins that walk what they are given, the methods of a list that walk the list itself, and extend, which walks
+# what it is given. Each item walked is a step, as each pass of a loop is: sum(range(n)) takes n steps, so the step limit,
+# not a machine's speed, stops it.
+_WALKERS = {"all", "any", "dict", "list", "max", "min", "set", "sorted", "sum", "tuple"}
+_WALKED = {"copy", "count", "index", "remove", "reverse", "sort"}
 
 _PYTHON = {"abs", "all", "any", "bool", "dict", "enumerate", "float", "int", "len", "list", "max", "min", "range", "reversed", "round",
            "set", "sorted", "sum", "tuple", "zip"}
@@ -132,6 +138,17 @@ class _Rewrite(ast.NodeTransformer):
 
     visit_FunctionDef = visit_For = visit_While = _counted
 
+    def visit_Call(self, node):
+        """A built-in that walks what it is given takes a step for each item: each value it is given, and the list a
+        walking method is called on, goes through _step first, which counts its items."""
+        self.generic_visit(node)
+        method = node.func.attr if isinstance(node.func, ast.Attribute) else None
+        if method in _WALKED:
+            node.func.value = self._call("_step", node.func.value, ast.Constant(0), node.func.value)
+        if isinstance(node.func, ast.Name) and node.func.id in _WALKERS or method == "extend":
+            node.args = [self._call("_step", given, ast.Constant(0), given) for given in node.args]
+        return node
+
     def visit_comprehension(self, node):
         self.generic_visit(node)
         node.ifs.insert(0, self._call("_step", node.target))
@@ -168,15 +185,35 @@ def _compiled(job):
     return compile(ast.fix_missing_locations(_Rewrite(card(job["solver"]).code.compares).visit(root)), "model", "exec", dont_inherit=True)
 
 
+def walked(left, value):
+    """What a step that walks value leaves of left, and the value to walk. Its items count once each: at once where it has
+    a length or knows how many it has left, as reversed does, and otherwise, as zip or enumerate, by taking them, one past
+    what is left at most. A loop or a comprehension counts its own items, and something that cannot be counted, as a
+    symbol, is a step of its own and nothing more."""
+    if isinstance(value, (zip, enumerate)):
+        items = list(islice(value, max(0, left) + 1))
+        return left - len(items), iter(items)
+    try:
+        size = len(value) if hasattr(value, "__len__") else operator.length_hint(value)
+    except OverflowError:  # More than a length can hold, as range(10 ** 20).
+        size = max(0, left) + 1
+    except Exception:
+        size = 0
+    return left - min(size, max(0, left) + 1), value
+
+
 def _counter():
     left = STEPS
 
-    def step(cost=1):
+    def step(cost=1, *given):
+        """Take cost steps, and one for each item of what a built-in is about to walk, which it hands back."""
         nonlocal left
         left -= cost
+        for value in given:
+            left, value = walked(left, value)
         if left < 0:
             raise Stopped
-        return True
+        return value if given else True
     return step
 
 
