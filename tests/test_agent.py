@@ -88,6 +88,8 @@ class AgentTests(unittest.TestCase):
         claim["stages"].append({"solvers": ["z3"], "requires_support": ["interval"]})
         response = agent.run(request("evaluate", **plan))
         self.assertTrue(response["ok"])
+        engine = response["result"].pop("engine")  # An evaluation names the engine that ran it.
+        self.assertEqual(engine["milfoil"], milfoil.__version__)
         self.assertEqual(response["result"], json.loads(json.dumps(milfoil.evaluate_plan(plan))))
         rows = response["result"]["profiles"]["mathematical_possibility"][0]["evidence"]
         self.assertEqual([row["status"] for row in rows], ["counterexample", "skipped"])
