@@ -840,6 +840,46 @@ class SolversAlwaysWork(unittest.TestCase):
         reply["answer"]["contrast"] = contrast | dict(test="Compare workloads on the same day.")
         self.assertEqual(send(desk, "respond", reply=reply)["thread"]["phase"], "ready")
 
+    def test_an_alternative_every_request_for_which_is_refused_pauses_again(self):
+        # On a hosted desk, which cannot run pyAgrum, the researcher took z3 in its place, and every model the agent wrote
+        # for z3 put a result on a quantity with no range. Z3 is never dropped by itself: the turn pauses it again, with
+        # the last refusal and what is left.
+        fixed = CUP | dict(quantities=CUP["quantities"] | dict(tolerance=dict(low=0.5, high=0.5)),
+                           data=[dict(of="tolerance", values=[0.4, 0.6])])
+        unbound = run(evaluate(dict(id="answer", parameters=dict(model=fixed), stages=[dict(solvers=["z3"])])))
+        away = dict(checks=[], answer=None, pause=dict(
+            solver="pyagrum", tried="Nothing could be sent to it, because this desk does not run pyagrum.",
+            why="It runs only on a local desk or the command line.", alternative="z3"))
+        start = (prepare(dict(lenses=["balance"], solvers=["pyagrum"], rubric=RISE)), run(CAFFEINE) | dict(partial=True), away,
+                 unbound, unbound, unbound)
+        for answered, ending in (("resume", (run(evaluate(model("sympy"))), concluded(said(1, CUP_SAID), native=True))),
+                                 ("turn", (concluded(native=True),))):
+            with self.subTest(answered=answered):
+                home = fake_codex(self, *[dict(reply=reply) for reply in (*start, *ending)])
+                desk = Inquiry(responder=codex_turn)
+                self.enterContext(closing(desk.db))
+                send(desk, "turn", text=COFFEE, design=dict(lenses=[], rubric="", solvers=["pyagrum"]))
+                book = settled(desk)
+                self.assertEqual(book["phase"], "waiting", book["error"])
+                send(desk, "resume")
+                book = settled(desk)
+                self.assertEqual(book["phase"], "waiting", book["error"])
+                first, again = book["turns"][0]["pauses"]
+                self.assertTrue(first["accepted"])
+                self.assertEqual((again["solver"], again["attempt"], again["check"], again["alternative"]),
+                                 ("z3", "refused", None, "sympy"))
+                self.assertIn("tolerance is fixed at 0.5", again["seen"])
+                self.assertIn("could not be bound", again["why"])
+                # Taking sympy runs it in z3's place; a reply in words answers without z3, and either way the turn ends.
+                if answered == "resume":
+                    send(desk, "resume")
+                else:
+                    send(desk, "turn", text="Answer without Z3.")
+                book = settled(desk)
+                self.assertEqual(book["phase"], "ready", book["error"])
+                self.assertEqual(len(codex_calls(home)), len(start) + len(ending))
+                self.assertTrue(all(row["matched"] for row in replay(unpack(pack(book, desk.layout))[0])))
+
     def test_a_question_from_the_literature_is_answered_by_working_its_solvers(self):
         studies = automatic()
         studies["no_run"] = dict(kind="discussion", reason="Trials report a small rise after a cup.")
