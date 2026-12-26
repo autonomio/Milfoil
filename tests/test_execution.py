@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from milfoil import execution
+from milfoil.activity import EventLog
 from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
@@ -26,6 +28,14 @@ PLAN = dict(kind=WORK["kind"], checks=WORK["checks"], method=WORK["method"],
 
 def justify(*entries):
     return dict(checks=[], answer=None, justify=list(entries))
+
+
+def reference(path):
+    """A batch whose one check takes a number from the saved check 0 along path."""
+    doc = experiments()["Tank capacity"]
+    return dict(answer=None, checks=[dict(purpose="Start from the saved run", request_json=canonical(dict(
+        version="milfoil/v1", operation="experiment", action="run",
+        document=doc | dict(fixed=doc["fixed"] | dict(initial={"$check": 0, "path": path})))))])
 
 
 class ExecutionTests(unittest.TestCase):
@@ -96,6 +106,81 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(events[-2]["status"], "check_rejected")
         self.assertNotIn("PRIVATE", canonical(events))
         self.assertFalse(self.desk.book["turns"][0]["checks"])
+
+    def test_a_result_path_that_is_not_there_names_the_step_and_what_is_there(self):
+        saved = [dict(receipt_id="r", response=dict(ok=True, result=dict(plan=dict(rows=[1, 2]), run_id="x", count=3)))]
+        for path, said in [(["nope"], 'the result of check 0 has no key "nope". Its keys are "plan", "run_id" and "count"'),
+                           (["plan", "row"], 'the result of check 0 at ["plan"] has no key "row". Its one key is "rows"'),
+                           (["plan", "rows", 5], 'at ["plan", "rows"] is a list of 2, so the next step is an index from 0 '
+                                                 'to 1, not 5'),
+                           (["plan", "rows", "first"], 'is a list of 2, so the next step is an index from 0 to 1, not "first"'),
+                           (["count", "value"], 'at ["count"] is a number, so the path ends there and has no step "value"')]:
+            with self.subTest(path=path), self.assertRaises(ValueError) as caught:
+                execution.resolve({"$check": 0, "path": path}, saved)
+            self.assertEqual(str(caught.exception).split(": ", 1)[0], "Unknown result path in check 0")
+            self.assertIn(said, str(caught.exception))
+        many = [dict(receipt_id="r", response=dict(ok=True, result={f"k{i}": i for i in range(30)}))]
+        with self.assertRaisesRegex(ValueError, '"k23" and 6 more$'):
+            execution.resolve({"$check": 0, "path": ["k99"]}, many)
+
+    def test_a_refusal_keeps_its_message_and_says_when_a_reply_comes_back_unchanged(self):
+        send(self.desk, "respond", reply=checks())
+        before = canonical(pack(self.desk.book, self.desk.layout))
+        bad = reference(["result", "nowhere"])
+        with self.assertRaisesRegex(ValueError, 'has no key "nowhere". Its keys are ') as first:
+            send(self.desk, "respond", reply=bad)
+        self.assertNotIn("same as the one refused", str(first.exception))
+        rejected, refused = self.desk.events.read()[-2:]
+        self.assertEqual((rejected["status"], refused["status"]), ("check_rejected", "reply_rejected"))
+        for event in (rejected, refused):
+            self.assertIn('has no key "nowhere"', event["message"])
+        self.assertNotIn("unchanged", refused)
+        with self.assertRaisesRegex(ValueError, "^This reply is the same as the one refused just before it.*no key"):
+            send(self.desk, "respond", reply=bad)
+        again = self.desk.events.read()
+        self.assertEqual(again[-2]["draft_id"], rejected["draft_id"])
+        self.assertTrue(again[-1]["unchanged"])
+        # A failed check keeps what the engine said too.
+        doc = experiments()["Tank capacity"]
+        with self.assertRaises(ValueError):
+            send(self.desk, "respond", reply=batch(doc | dict(fixed=doc["fixed"] | dict(capacity=-5))))
+        failed = next(e for e in reversed(self.desk.events.read()) if e["status"] == "check_failed")
+        self.assertIn("Positive capacity", failed["message"])
+        # A message is cut short, and the saved inquiry never holds one.
+        self.assertTrue(all(len(e.get("message", "")) <= 600 for e in self.desk.events.read()))
+        self.assertEqual(canonical(pack(self.desk.book, self.desk.layout)), before)
+
+    def test_an_event_saved_before_messages_were_kept_still_reads(self):
+        old = dict(attempt="a" * 24, thread="t", turn=1, status="reply_rejected", error="ValueError", at=1.0)
+        self.desk.db.execute("INSERT INTO events(body) VALUES (?)", (json.dumps(old),))
+        self.desk.db.commit()
+        read = EventLog(self.desk.db, self.desk.lock, recover=False).read()[-1]
+        self.assertEqual({k: v for k, v in read.items() if k != "seq"}, old)
+        self.assertNotIn("message", read)
+
+    def test_the_turn_loop_says_a_reply_is_unchanged_and_offers_the_saved_checks_at_the_last_try(self):
+        bad = reference(["result", "nowhere"])
+        steps = iter([prepare(DESIGN), checks(), bad, bad, bad])
+        corrections = []
+
+        def respond(context):
+            corrections.append(context.get("correction"))
+            return Reply.model_validate(next(steps))
+        desk = Inquiry(responder=respond)
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Apply both", design=DESIGN)
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "interrupted")
+        self.assertIn('has no key "nowhere"', book["error"])
+        first, second = corrections[3:]
+        self.assertIn('has no key "nowhere". Its keys are', first)
+        self.assertNotIn("same as the one refused", first)
+        self.assertNotIn("last try", first)
+        self.assertIn("This reply is the same as the one refused just before it", second)
+        self.assertIn("This is the last try. If these checks cannot be mended, send checks [] and answer from the 1 "
+                      "checks already saved", second)
+        refused = [e for e in desk.events.read() if e["status"] == "reply_rejected"]
+        self.assertEqual([e.get("unchanged", False) for e in refused], [False, True, True])
 
     def test_declarations_validate_both_live_and_on_import(self):
         send(self.desk, "respond", reply=checks())
