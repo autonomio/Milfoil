@@ -78,7 +78,10 @@ class ModelTests(unittest.TestCase):
                                                          data=[dict(of="inflow", values=[3.2, 3.4])]),
             "low and high of inflow to the value it had": dict(TANK, quantities=dict(inflow=dict(low=3, high=4, choice=True)),
                                                                data=[dict(of="volume", values=[17, 18])]),
-            "a range or y": two("a + b", ["<", 1], data=[dict(of="c", yes=1, total=2)]),
+            "c is not a quantity of this model. Put the result on a, b or y": two("a + b", ["<", 1], data=[dict(of="c", yes=1, total=2)]),
+            "a is fixed at 0.6, so a result on it narrows nothing. Give a a range, low below high, for the result to narrow, "
+            "or put the result on b or y": dict(two("a + b", ["<", 1], data=[dict(of="a", yes=120, total=200)]),
+                                                quantities=dict(a=dict(low=0.6, high=0.6), b=dict(low=0, high=1))),
             "from 0 to 1": two("a + b", ["<", 1], high=2, data=[dict(of="a", yes=1, total=2)]),
             "yes must be a whole number": two("a + b", ["<", 1], data=[dict(of="a", yes=3, total=2)]),
             "Add sd": two("a + b", ["<", 1], data=[dict(of="a", values=[0.4])]),
